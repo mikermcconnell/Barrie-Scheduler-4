@@ -315,7 +315,7 @@ export function mergeSpecializedMonths(
 ): Record<string, SpecializedMonthlyRidership> {
   const fromHistory = Object.fromEntries(Object.entries(history)
     .filter(([, entry]) => entry.ridership !== null)
-    .map(([month, entry]) => [month, { reportedTrips: entry.ridership as number, priorYearPercent: null }]));
+    .map(([month, entry]): [string, SpecializedMonthlyRidership] => [month, { reportedTrips: entry.ridership as number, priorYearPercent: null }]));
   return withSpecializedPdfHistory({ ...fromHistory, ...uploaded });
 }
 
