@@ -531,7 +531,8 @@ describe('buildReportHtml dwell reporting', () => {
       teamName: 'Barrie Transit',
     });
 
-    const trendSection = between(html, 'Last 7 Days', '<!-- ═══ 5.');
+    // The fixture holds two Mondays, so the same-weekday row follows the 7-day row.
+    const trendSection = between(html, 'Last 7 Days', 'Last 2 Mondays');
 
     expect(trendSection).toContain('On-time');
     expect(trendSection).toContain('(scale 70–100%)');
@@ -572,6 +573,30 @@ describe('buildReportHtml dwell reporting', () => {
     // Earlier days match their averages exactly.
     expect(riderChart).toContain('background:#cbd5e1');
     expect(otpChart).not.toContain('background:#fca5a5');
+  });
+
+  it('adds a second row comparing the last 7 of the same weekday against their own average', () => {
+    // Daily data Mar 2 – Apr 20 (Mondays): the row shows the 7 Mondays Mar 9 – Apr 20.
+    const trendDays = Array.from({ length: 50 }, (_, index) => {
+      const date = new Date(Date.UTC(2026, 2, 2 + index)).toISOString().slice(0, 10);
+      const isLatest = index === 49;
+      return makeSummary({ date, totalRidership: isLatest ? 3000 : 1000 });
+    });
+    const latestDay = trendDays[trendDays.length - 1]!;
+    const html = buildReportHtml({ latestDay, trendDays, teamName: 'Barrie Transit' });
+    const weekdayRow = between(html, 'Last 7 Mondays', '<!-- ═══ 5.');
+    const riderChart = between(weekdayRow, 'Riders', 'Operator dwell');
+
+    expect(weekdayRow.match(/<td valign="bottom"/g)).toHaveLength(21);
+    expect(weekdayRow).toContain('Average of the 7 Mondays shown');
+    // Axis shows the month on the first bar and when it changes.
+    expect(weekdayRow).toContain('>Mar 9</td>');
+    expect(weekdayRow).toContain('>Apr 6</td>');
+    expect(weekdayRow).toContain('>13</td>');
+    expect(weekdayRow).not.toContain('>Mar 2</td>');
+    // Latest Monday 3,000 riders is well above the 7-Monday mean (~1,286): better.
+    expect(riderChart).toContain('font-weight:800;">3.0k</div>');
+    expect(riderChart).toContain('background:#16a34a');
   });
 
   it('gives low on-time days the minimum bar and days without dwell data a dash', () => {

@@ -682,8 +682,12 @@ function sameWeekdayAverage(date: string, history: DailySummary[], value: (day: 
 }
 
 function trendBar(day: DailySummary, history: DailySummary[], metric: TrendMetric, latestDate: string): TrendBar {
+  return barAgainstAverage(day, sameWeekdayAverage(day.date, history, metric.value), metric, latestDate);
+}
+
+/** Colours the bar green, red or grey by how its value compares with the given average. */
+function barAgainstAverage(day: DailySummary, average: number | null, metric: TrendMetric, latestDate: string): TrendBar {
   const value = metric.value(day);
-  const average = sameWeekdayAverage(day.date, history, metric.value);
   let verdict: TrendVerdict = 'usual';
   if (value !== null && average !== null && !metric.isUsual(value, average)) {
     verdict = (value > average) === metric.higherIsBetter ? 'better' : 'worse';
@@ -706,8 +710,18 @@ function trendSegment(px: number, background: string, averageLine: boolean, roun
   return `<div style="height:${height}px;margin:0 3px;background:${background};${lineStyle}${radius}font-size:0;line-height:0;">&nbsp;</div>`;
 }
 
+function shortWeekday(date: string): string {
+  return new Date(`${date}T12:00:00`).toLocaleDateString('en-CA', { weekday: 'short' }).replace('.', '');
+}
+
 /** One small bar chart: a value label over each bar, a dashed same-weekday average, short weekday names under the axis. */
-function buildTrendBarChart(title: string, bars: TrendBar[], heightFor: (value: number) => number, latestDate: string): string {
+function buildTrendBarChart(
+  title: string,
+  bars: TrendBar[],
+  heightFor: (value: number) => number,
+  latestDate: string,
+  axisLabel: (date: string) => string = shortWeekday,
+): string {
   const columns = bars.map(bar => {
     const isLatest = bar.date === latestDate;
     const height = bar.value === null
@@ -731,8 +745,7 @@ function buildTrendBarChart(title: string, bars: TrendBar[], heightFor: (value: 
   }).join('');
   const days = bars.map(bar => {
     const isLatest = bar.date === latestDate;
-    const weekday = new Date(`${bar.date}T12:00:00`).toLocaleDateString('en-CA', { weekday: 'short' }).replace('.', '');
-    return `<td style="padding:3px 0 0;font-size:10px;text-align:center;color:${isLatest ? '#0f172a' : '#6b7280'};font-weight:${isLatest ? 800 : 400};">${weekday}</td>`;
+    return `<td style="padding:3px 0 0;font-size:10px;text-align:center;white-space:nowrap;color:${isLatest ? '#0f172a' : '#6b7280'};font-weight:${isLatest ? 800 : 400};">${axisLabel(bar.date)}</td>`;
   }).join('');
 
   return `
@@ -797,9 +810,71 @@ function buildTrendCharts(trendDays: DailySummary[], latestDate: string): string
         <td style="width:34%;padding:0 11px;vertical-align:top;">${buildTrendBarChart('Riders', riderBars, scaled(chartMax(riderBars)), latestDate)}</td>
         <td style="width:33%;padding:0 0 0 11px;vertical-align:top;">${buildTrendBarChart(`Operator dwell${note('(min / 100 trips)')}`, dwellBars, scaled(chartMax(dwellBars)), latestDate)}</td>
       </tr>
-    </table>${legend}`;
+    </table>${legend}${buildSameWeekdayCharts(history, latestDate)}`;
 
   return `${sectionHeader(`Last ${days.length} Days`)}${cardWrap(content)}`;
+}
+
+const SAME_WEEKDAY_COUNT = 7;
+
+/** Bars for one metric across the same weekday, each against the mean of all the bars shown. */
+function sameWeekdayBars(days: DailySummary[], metric: TrendMetric, latestDate: string): TrendBar[] {
+  const values = days.map(metric.value).filter((value): value is number => value !== null);
+  const average = values.length >= TREND_BASELINE_MIN_SAMPLES
+    ? values.reduce((sum, value) => sum + value, 0) / values.length
+    : null;
+  return days.map(day => barAgainstAverage(day, average, metric, latestDate));
+}
+
+/** "Nov 3" on the first bar and when the month changes, otherwise just the day number. */
+function sameWeekdayAxisLabels(days: DailySummary[]): (date: string) => string {
+  const labels = new Map<string, string>();
+  let lastMonth = '';
+  for (const day of days) {
+    const parsed = new Date(`${day.date}T12:00:00`);
+    const month = parsed.toLocaleDateString('en-CA', { month: 'short' }).replace('.', '');
+    labels.set(day.date, month === lastMonth ? String(parsed.getDate()) : `${month} ${parsed.getDate()}`);
+    lastMonth = month;
+  }
+  return date => labels.get(date) ?? '';
+}
+
+/** Second chart row: the latest day's weekday over the past 7 weeks (for example, the last 7 Mondays). */
+function buildSameWeekdayCharts(history: DailySummary[], latestDate: string): string {
+  const latestTime = Date.parse(`${latestDate}T12:00:00Z`);
+  const days = history
+    .filter(day => {
+      const daysBack = Math.round((latestTime - Date.parse(`${day.date}T12:00:00Z`)) / DAY_MS);
+      return daysBack >= 0 && daysBack % 7 === 0 && daysBack < SAME_WEEKDAY_COUNT * 7;
+    })
+    .sort((a, b) => a.date.localeCompare(b.date));
+  if (days.length < 2) return '';
+
+  const otpBars = sameWeekdayBars(days, OTP_TREND, latestDate);
+  const riderBars = sameWeekdayBars(days, RIDERS_TREND, latestDate);
+  const dwellBars = sameWeekdayBars(days, DWELL_TREND, latestDate);
+  const axisLabel = sameWeekdayAxisLabels(days);
+
+  const chartMax = (bars: TrendBar[]): number => Math.max(0, ...bars.flatMap(bar => [bar.value ?? 0, bar.average ?? 0]));
+  const scaled = (max: number) => (value: number): number => (max > 0 ? (value / max) * TREND_CHART_HEIGHT : 0);
+  const otpHeight = (value: number): number =>
+    ((value - TREND_OTP_SCALE_MIN) / (TREND_OTP_SCALE_MAX - TREND_OTP_SCALE_MIN)) * TREND_CHART_HEIGHT;
+  const note = (text: string) => ` <span style="font-weight:400;color:#94a3b8;">${text}</span>`;
+  const weekdayName = new Date(`${latestDate}T12:00:00`).toLocaleDateString('en-CA', { weekday: 'long' });
+  const hasAverage = [...otpBars, ...riderBars, ...dwellBars].some(bar => bar.average !== null);
+  const legend = hasAverage
+    ? `<div style="margin-top:10px;font-size:10px;color:#64748b;line-height:1.6;"><span style="display:inline-block;width:16px;border-top:${TREND_AVERAGE_LINE};vertical-align:middle;margin-right:4px;"></span>Average of the ${days.length} ${weekdayName}s shown</div>`
+    : '';
+
+  return `
+    <div style="margin:18px 0 10px;padding-top:14px;border-top:1px solid #e5e7eb;font-size:13px;font-weight:800;color:#0f172a;">Last ${days.length} ${weekdayName}s</div>
+    <table width="100%" cellpadding="0" cellspacing="0" style="table-layout:fixed;">
+      <tr>
+        <td style="width:33%;padding:0 11px 0 0;vertical-align:top;">${buildTrendBarChart(`On-time${note('(scale 70–100%)')}`, otpBars, otpHeight, latestDate, axisLabel)}</td>
+        <td style="width:34%;padding:0 11px;vertical-align:top;">${buildTrendBarChart('Riders', riderBars, scaled(chartMax(riderBars)), latestDate, axisLabel)}</td>
+        <td style="width:33%;padding:0 0 0 11px;vertical-align:top;">${buildTrendBarChart(`Operator dwell${note('(min / 100 trips)')}`, dwellBars, scaled(chartMax(dwellBars)), latestDate, axisLabel)}</td>
+      </tr>
+    </table>${legend}`;
 }
 
 const WEEKLY_DWELL_CHART_HEIGHT = 120;
