@@ -9,8 +9,10 @@ import {
   buildMonthlyRidershipReportModel,
   getPreviousReportMonth,
   MONTHLY_RIDERSHIP_SERVICE_KEYS,
+  ON_DEMAND_SCHEDULED_DAILY_HOURS,
   type MonthlyRidershipReportModel,
   type MonthlyServiceHours,
+  type ScheduledDailyHours,
   type SpecializedMonthlyRidership,
 } from '../../utils/ridership-trends/monthlyReport';
 import {
@@ -18,6 +20,8 @@ import {
   type MonthlyRidershipReportModel as MonthlyRidershipReportModelV1,
 } from '../../utils/ridership-trends/monthlyReportV1';
 import { isRidershipTrendStoragePath, parseRidershipTrendProjection } from '../../utils/ridership-trends/model';
+import { COMBINED_WEEKDAY_AVERAGE_HISTORY, withSpecializedPdfHistory } from '../../utils/ridership-trends/monthlyReportHistory';
+import { FIXED_DAILY_HISTORY } from '../../utils/ridership-trends/fixedDailyHistory';
 import {
   createTodRidershipProjection,
   parseTodRidershipProjection,
@@ -35,7 +39,6 @@ import {
   buildMonthlyRidershipReportHtml,
   buildMonthlyRidershipReportText,
   MONTHLY_RIDERSHIP_LOGO_CID,
-  monthlyRidershipSparklineCid,
   renderMonthlyRidershipCharts,
   type MonthlyRidershipChartImage,
 } from './monthlyRidershipReportHtml';
@@ -78,7 +81,7 @@ interface MonthlyRidershipMailDocument {
  * `teams/{teamId}/monthlyRidershipReportConfig/active` and falls back to template 1.
  */
 export type MonthlyRidershipTemplateVersion = 1 | 2;
-export const DEFAULT_MONTHLY_RIDERSHIP_TEMPLATE_VERSION: MonthlyRidershipTemplateVersion = 1;
+export const DEFAULT_MONTHLY_RIDERSHIP_TEMPLATE_VERSION: MonthlyRidershipTemplateVersion = 2;
 
 export type MonthlyRidershipReport =
   | { templateVersion: 1; model: MonthlyRidershipReportModelV1; charts: MonthlyRidershipChartImage[] }
@@ -288,6 +291,46 @@ async function loadServiceHours(params: {
   )));
 }
 
+/** Travel plus recovery hours for one published schedule, as the Master Schedule workspace counts them. */
+export function masterScheduleServiceHours(content: unknown): number | null {
+  const tables = content as { northTable?: { trips?: unknown }; southTable?: { trips?: unknown } } | null;
+  const north = tables?.northTable?.trips;
+  const south = tables?.southTable?.trips;
+  if (!Array.isArray(north) || !Array.isArray(south)) return null;
+  const minutes = [...north, ...south].reduce((sum: number, trip: { travelTime?: unknown; recoveryTime?: unknown }) => (
+    sum + (Number(trip.travelTime) || 0) + (Number(trip.recoveryTime) || 0)
+  ), 0);
+  return minutes / 60;
+}
+
+/**
+ * Daily Conventional hours from the current published schedules. Any unreadable schedule
+ * withholds the rate, because a partial sum would overstate riders per hour.
+ */
+async function loadScheduledDailyHours(params: {
+  db: admin.firestore.Firestore;
+  bucket: StorageBucket;
+  teamId: string;
+}): Promise<ScheduledDailyHours | null> {
+  try {
+    const snapshot = await params.db.collection(`teams/${params.teamId}/masterSchedules`).get();
+    if (snapshot.empty) return null;
+    const hours: ScheduledDailyHours = { Weekday: 0, Saturday: 0, Sunday: 0 };
+    await Promise.all(snapshot.docs.map(async doc => {
+      const { dayType, storagePath } = doc.data();
+      if (dayType !== 'Weekday' && dayType !== 'Saturday' && dayType !== 'Sunday') return;
+      assertTeamStoragePath(String(storagePath), `teams/${params.teamId}/masterSchedules/`, /^[A-Za-z0-9._-]+[.]json$/);
+      const scheduleHours = masterScheduleServiceHours(await readStorageJson(params.bucket, storagePath));
+      if (scheduleHours === null) throw new Error(`Master schedule ${doc.id} has no trip tables.`);
+      hours[dayType as keyof ScheduledDailyHours] += scheduleHours;
+    }));
+    return hours;
+  } catch (error) {
+    console.warn('Monthly ridership report: scheduled service hours unavailable', error);
+    return null;
+  }
+}
+
 export function monthlyRidershipDocumentPaths(teamId: string, reportMonth: string): {
   auditPath: string;
   mailPath: string;
@@ -310,15 +353,11 @@ function buildMailBody(report: MonthlyRidershipReport): { text: string; html: st
       }),
     };
   }
-  const chartCids = new Set(report.charts.map(chart => chart.cid));
   return {
     text: buildMonthlyRidershipReportText(report.model),
     html: buildMonthlyRidershipReportHtml({
       model: report.model,
       brandLogoCid: MONTHLY_RIDERSHIP_LOGO_CID,
-      sparklineServices: report.model.services
-        .filter(service => chartCids.has(monthlyRidershipSparklineCid(service.key)))
-        .map(service => service.key),
     }),
   };
 }
@@ -383,6 +422,7 @@ function auditContent(report: MonthlyRidershipReport): Record<string, unknown> {
       scheduledRoutes: model.coverage.scheduledRoutes,
       onDemand: model.coverage.onDemand,
     },
+    estimates: model.estimates,
     metrics: {
       total: model.total,
       totalYearToDate: model.totalYearToDate,
@@ -392,6 +432,7 @@ function auditContent(report: MonthlyRidershipReport): Record<string, unknown> {
           current: service.month.current,
           priorYear: service.month.priorYear,
           change: service.month.change,
+          estimated: service.month.estimated,
           changeFromSourceReport: service.month.changeFromSourceReport,
         },
         yearToDate: service.yearToDate,
@@ -459,20 +500,24 @@ async function buildReport(params: {
     };
   }
 
-  const [fixedProjection, todProjection, priorYearFixedDailyTotals, specializedMonths, serviceHours] = await Promise.all([
+  const [fixedProjection, todProjection, priorYearFixedDailyTotals, specializedMonths, serviceHours, scheduledDailyHours] = await Promise.all([
     loadFixedProjection(params),
     loadTodProjection(params),
     loadPriorYearFixedDailyTotals(params),
     loadSpecializedMonths(params),
     loadServiceHours(params),
+    loadScheduledDailyHours(params),
   ]);
   const model = buildMonthlyRidershipReportModel({
     baseline: RIDERSHIP_TREND_BASELINE,
     fixedProjection,
     todProjection,
     priorYearFixedDailyTotals,
-    specializedMonths,
+    fixedDailyHistory: FIXED_DAILY_HISTORY,
+    specializedMonths: withSpecializedPdfHistory(specializedMonths),
+    combinedWeekdayHistory: COMBINED_WEEKDAY_AVERAGE_HISTORY,
     serviceHours,
+    scheduledDailyHours: { conventional: scheduledDailyHours, onDemand: ON_DEMAND_SCHEDULED_DAILY_HOURS },
     reportMonth: params.reportMonth,
     generatedAt: new Date().toISOString(),
   });

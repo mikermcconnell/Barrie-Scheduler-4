@@ -90,8 +90,8 @@ describe('monthly ridership report delivery', () => {
     })).toEqual({ conventional: 15_800 });
   });
 
-  it('keeps the scheduled send on template 1 unless template 2 is switched on', () => {
-    expect(DEFAULT_MONTHLY_RIDERSHIP_TEMPLATE_VERSION).toBe(1);
+  it('sends template 2 unless template 1 is switched back on', () => {
+    expect(DEFAULT_MONTHLY_RIDERSHIP_TEMPLATE_VERSION).toBe(2);
     expect(monthlyRidershipTemplateConfigPath('team-1')).toBe('teams/team-1/monthlyRidershipReportConfig/active');
     expect(parseMonthlyRidershipTemplateVersion(2)).toBe(2);
     expect(parseMonthlyRidershipTemplateVersion('1')).toBe(1);
@@ -159,7 +159,7 @@ describe('monthly ridership report delivery', () => {
       contentDisposition: 'inline',
     });
     expect(mailDocument.message.html).toContain('src="cid:barrie-transit-logo"');
-    expect(mailDocument.message.html).toContain('src="cid:monthly-ridership-change-chart"');
+    expect(mailDocument.message.html).toContain('src="cid:monthly-ridership-trend-chart"');
     expect(mailDocument.message.html).not.toContain('cid:monthly-ridership-sparkline-');
     expect(mailDocument.message.attachments[2]).toMatchObject({
       filename: 'barrie-transit-logo.png',
