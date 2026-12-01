@@ -527,6 +527,7 @@ function dayTypeAverageTable(model: MonthlyRidershipReportModel): string {
 }
 
 function efficiencyValue(metric: MonthlyRidershipComparison, format: (value: number | null) => string, background?: string): string {
+  if (metric.current === null) return valueCell('', { background });
   const change = metric.change === null
     ? ''
     : `<br /><span style="${text(12, MUTED, 400, 16)}">${changeText(metric.change)} <span style="white-space:nowrap;">was ${format(metric.priorYear)}</span></span>`;

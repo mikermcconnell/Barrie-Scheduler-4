@@ -156,6 +156,7 @@ describe('monthly ridership report rendering', () => {
     expect(html).not.toContain('Not available from the monthly source report');
     expect(html).not.toContain('No comparison yet');
     expect(html).toContain('Conventional and Transit ON Demand riders per month');
+    expect(dataTables(html).join('')).not.toContain('&mdash;');
     expect(html).not.toContain('Year to date counts Transit ON Demand');
     expect(html).not.toContain('has not reported');
   });

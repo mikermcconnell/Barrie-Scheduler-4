@@ -370,6 +370,20 @@ describe('monthly ridership report model', () => {
     expect(service(allHours, 'conventional').ridersPerServiceHour.change).toBeNull();
   });
 
+  it('compares the all-services rate only when every reported service has last-year riders and hours', () => {
+    const model = completeModel({
+      specializedMonths: { '2026-08': { reportedTrips: 3_000, priorYearPercent: null }, '2025-08': { reportedTrips: 2_900, priorYearPercent: null } },
+      serviceHours: {
+        '2026-08': { conventional: 1_000, onDemand: 31, specialized: 1_900 },
+        '2025-08': { specialized: 2_000 },
+      },
+    });
+    expect(model.totalRidersPerServiceHour.current).toBeCloseTo((31_310 + 3_000) / (1_000 + 31 + 1_900), 10);
+    expect(service(model, 'specialized').ridersPerServiceHour.change).toBeCloseTo((3_000 / 1_900) / (2_900 / 2_000) - 1, 10);
+    expect(model.totalRidersPerServiceHour.priorYear).toBeNull();
+    expect(model.totalRidersPerServiceHour.change).toBeNull();
+  });
+
   it('builds a 13-month trend on one basis, aligned with the same months one year earlier', () => {
     const model = completeModel();
 

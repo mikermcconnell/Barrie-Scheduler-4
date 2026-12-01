@@ -664,13 +664,15 @@ export function buildMonthlyRidershipReportModel(input: {
         && !resolvers.onDemand(onDemandStart.year, onDemandStart.month).complete;
 
     const allHoursNow = reported.length > 0 && reported.every(service => service.serviceHours.current !== null && service.month.complete);
-    const priorReported = services.filter(service => service.month.priorYear !== null);
-    const allHoursPrior = priorReported.length > 0 && priorReported.every(service => service.serviceHours.priorYear !== null);
+    // The prior-year rate must cover the same services as this year's, or the change compares different things.
+    const allHoursPrior = reported.length > 0 && reported.every(service => (
+        service.month.priorYear !== null && service.serviceHours.priorYear !== null
+    ));
     const totalRphNow = allHoursNow
         ? (sumKnown(reported.map(s => s.month.current)) ?? 0) / (sumKnown(reported.map(s => s.serviceHours.current)) ?? 1)
         : null;
     const totalRphPrior = allHoursPrior
-        ? (sumKnown(priorReported.map(s => s.month.priorYear)) ?? 0) / (sumKnown(priorReported.map(s => s.serviceHours.priorYear)) ?? 1)
+        ? (sumKnown(reported.map(s => s.month.priorYear)) ?? 0) / (sumKnown(reported.map(s => s.serviceHours.priorYear)) ?? 1)
         : null;
 
     const scheduledCoverage = services[0].month.coverage ?? coverageForDates(reportDates, []);

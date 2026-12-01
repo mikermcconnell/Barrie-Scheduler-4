@@ -8,6 +8,9 @@ import {
   monthlyRidershipTemplateConfigPath,
   parseMonthlyRidershipTemplateVersion,
   extractPriorYearFixedDailyTotals,
+  mergeSpecializedMonths,
+  parseSpecializedHistoryMonths,
+  withSpecializedHistoryHours,
   monthlyRidershipDocumentPaths,
   monthlyServiceHoursPath,
   parseMonthlyServiceHours,
@@ -168,4 +171,35 @@ describe('monthly ridership report delivery', () => {
       contentDisposition: 'inline',
     });
   }, 30_000);
+  it('reads Specialized riders and hours from the Ridership & Hours workbook, after an uploaded monthly report', () => {
+    const history = parseSpecializedHistoryMonths({
+      months: {
+        '2026-11': { ridership: 3_252, serviceHours: 1_904.4 },
+        '2026-08': { ridership: 3_100, serviceHours: 1_800 },
+        '2025-11': { ridership: 3_237, serviceHours: 0 },
+        '2026-13': { ridership: 1 },
+        'bad': 5,
+        '2026-10': { ridership: 2.5, serviceHours: -1 },
+      },
+    });
+    expect(history).toEqual({
+      '2026-11': { ridership: 3_252, serviceHours: 1_904.4 },
+      '2026-08': { ridership: 3_100, serviceHours: 1_800 },
+      '2025-11': { ridership: 3_237, serviceHours: null },
+    });
+    expect(parseSpecializedHistoryMonths(null)).toEqual({});
+
+    const merged = mergeSpecializedMonths({ '2026-08': { reportedTrips: 7_350, priorYearPercent: 96 } }, history);
+    expect(merged['2026-08']).toEqual({ reportedTrips: 7_350, priorYearPercent: 96 });
+    expect(merged['2026-11']).toEqual({ reportedTrips: 3_252, priorYearPercent: null });
+    expect(merged['2025-11']).toEqual({ reportedTrips: 3_237, priorYearPercent: null });
+    // A 2025 PDF month stays when the workbook has no figure for it.
+    expect(merged['2025-01']).toMatchObject({ reportedTrips: 3_000 });
+
+    const hours = withSpecializedHistoryHours({ '2026-08': { conventional: 15_800, specialized: 1_000 } }, history, ['2026-08', '2026-11', '2025-11']);
+    expect(hours).toEqual({
+      '2026-08': { conventional: 15_800, specialized: 1_000 },
+      '2026-11': { specialized: 1_904.4 },
+    });
+  });
 });

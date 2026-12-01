@@ -264,6 +264,77 @@ async function loadSpecializedMonths(params: {
   }]));
 }
 
+export interface SpecializedHistoryMonth {
+  ridership: number | null;
+  serviceHours: number | null;
+}
+
+function nonNegativeOrNull(value: unknown, whole = false): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && (!whole || Number.isInteger(value)) ? value : null;
+}
+
+/**
+ * Specialized ridership and service hours (hours less deadhead) by month, from the
+ * Ridership & Hours workbook saved at `specializedTransitData/history`. Bad values are skipped.
+ */
+export function parseSpecializedHistoryMonths(value: unknown): Record<string, SpecializedHistoryMonth> {
+  const months = (value as { months?: unknown } | null)?.months;
+  if (!months || typeof months !== 'object' || Array.isArray(months)) return {};
+  const result: Record<string, SpecializedHistoryMonth> = {};
+  for (const [month, entry] of Object.entries(months as Record<string, unknown>)) {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || !entry || typeof entry !== 'object') continue;
+    const record = entry as Record<string, unknown>;
+    const ridership = nonNegativeOrNull(record.ridership, true);
+    const hours = nonNegativeOrNull(record.serviceHours);
+    const serviceHours = hours !== null && hours > 0 ? hours : null;
+    if (ridership !== null || serviceHours !== null) result[month] = { ridership, serviceHours };
+  }
+  return result;
+}
+
+async function loadSpecializedHistory(params: {
+  db: admin.firestore.Firestore;
+  teamId: string;
+}): Promise<Record<string, SpecializedHistoryMonth>> {
+  try {
+    const snapshot = await params.db.doc(`teams/${params.teamId}/specializedTransitData/history`).get();
+    return snapshot.exists ? parseSpecializedHistoryMonths(snapshot.data()) : {};
+  } catch (error) {
+    console.warn('Monthly ridership report: Specialized history unavailable', error);
+    return {};
+  }
+}
+
+/**
+ * Specialized months by priority: an uploaded monthly report, then the Ridership & Hours
+ * workbook, then the 2025 PDF figures.
+ */
+export function mergeSpecializedMonths(
+  uploaded: Readonly<Record<string, SpecializedMonthlyRidership>> | null,
+  history: Readonly<Record<string, SpecializedHistoryMonth>>,
+): Record<string, SpecializedMonthlyRidership> {
+  const fromHistory = Object.fromEntries(Object.entries(history)
+    .filter(([, entry]) => entry.ridership !== null)
+    .map(([month, entry]) => [month, { reportedTrips: entry.ridership as number, priorYearPercent: null }]));
+  return withSpecializedPdfHistory({ ...fromHistory, ...uploaded });
+}
+
+/** Fills Specialized service hours from the workbook where staff entered no official value. */
+export function withSpecializedHistoryHours(
+  hours: Readonly<Record<string, MonthlyServiceHours>>,
+  history: Readonly<Record<string, SpecializedHistoryMonth>>,
+  months: readonly string[],
+): Record<string, MonthlyServiceHours> {
+  const merged: Record<string, MonthlyServiceHours> = { ...hours };
+  for (const month of months) {
+    const workbookHours = history[month]?.serviceHours ?? null;
+    if (merged[month]?.specialized === undefined && workbookHours !== null) {
+      merged[month] = { ...merged[month], specialized: workbookHours };
+    }
+  }
+  return merged;
+}
+
 export function monthlyServiceHoursPath(teamId: string, month: string): string {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error('Report month must use YYYY-MM format.');
   return `teams/${teamId}/monthlyServiceHours/${month}`;
@@ -500,11 +571,12 @@ async function buildReport(params: {
     };
   }
 
-  const [fixedProjection, todProjection, priorYearFixedDailyTotals, specializedMonths, serviceHours, scheduledDailyHours] = await Promise.all([
+  const [fixedProjection, todProjection, priorYearFixedDailyTotals, specializedMonths, specializedHistory, serviceHours, scheduledDailyHours] = await Promise.all([
     loadFixedProjection(params),
     loadTodProjection(params),
     loadPriorYearFixedDailyTotals(params),
     loadSpecializedMonths(params),
+    loadSpecializedHistory(params),
     loadServiceHours(params),
     loadScheduledDailyHours(params),
   ]);
@@ -514,9 +586,9 @@ async function buildReport(params: {
     todProjection,
     priorYearFixedDailyTotals,
     fixedDailyHistory: FIXED_DAILY_HISTORY,
-    specializedMonths: withSpecializedPdfHistory(specializedMonths),
+    specializedMonths: mergeSpecializedMonths(specializedMonths, specializedHistory),
     combinedWeekdayHistory: COMBINED_WEEKDAY_AVERAGE_HISTORY,
-    serviceHours,
+    serviceHours: withSpecializedHistoryHours(serviceHours, specializedHistory, [params.reportMonth, priorYearMonth(params.reportMonth)]),
     scheduledDailyHours: { conventional: scheduledDailyHours, onDemand: ON_DEMAND_SCHEDULED_DAILY_HOURS },
     reportMonth: params.reportMonth,
     generatedAt: new Date().toISOString(),
