@@ -50,6 +50,23 @@ describe('StrategicWorkplanWorkspace', () => {
         expect(container.textContent).toContain('Aug 2026');
     });
 
+    it('shows who is responsible for each task and filters by party', () => {
+        const row = (wbs: string) => container.querySelector(`button[aria-label^="Edit ${wbs} "]`);
+        expect(container.textContent).toContain('Responsible');
+        expect(row('1.02')?.textContent).toContain('Dillon');
+        expect(row('3.01')?.textContent).toContain('Barrie');
+        expect(row('2.04')?.textContent).toContain('Both');
+
+        const filter = container.querySelector('select[aria-label="Filter by responsible party"]') as HTMLSelectElement;
+        act(() => {
+            filter.value = 'Staff';
+            filter.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        expect(row('3.01')).not.toBeNull();
+        expect(row('1.02')).toBeNull();
+        expect(row('2.04')).toBeNull();
+    });
+
     it('switches to the leadership Timeline view', () => {
         const timeline = Array.from(container.querySelectorAll('[role="tab"]')).find(tab => tab.textContent?.includes('Timeline')) as HTMLButtonElement;
         act(() => timeline.click());

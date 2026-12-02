@@ -20,7 +20,6 @@ import {
     Save,
     Search,
     Trash2,
-    Users,
     X,
 } from 'lucide-react';
 import {
@@ -69,7 +68,8 @@ interface StrategicWorkplanWorkspaceProps {
     teamId: string;
     userId?: string;
     userLabel?: string;
-    onBack: () => void;
+    /** Omitted when the plan is opened on its own from a share link. */
+    onBack?: () => void;
     services?: StrategicWorkplanWorkspaceServices;
 }
 
@@ -93,6 +93,17 @@ const STATUS_STYLES: Record<StrategicWorkplanStatus, string> = {
     blocked: 'bg-red-50 text-red-800 ring-red-200',
     complete: 'bg-emerald-50 text-emerald-800 ring-emerald-200',
 };
+
+// Stored ownership values stay unchanged; these are the names the project team uses.
+const RESPONSIBLE_OPTIONS: ReadonlyArray<{ value: StrategicWorkplanOwnership; label: string; style: string }> = [
+    { value: 'Staff', label: 'Barrie', style: 'bg-blue-50 text-[#001C80] ring-blue-200' },
+    { value: 'Consultant', label: 'Dillon', style: 'bg-orange-50 text-orange-800 ring-orange-200' },
+    { value: 'Joint', label: 'Both', style: 'bg-violet-50 text-violet-800 ring-violet-200' },
+    { value: 'Unassigned', label: 'Unassigned', style: 'bg-slate-100 text-slate-600 ring-slate-200' },
+];
+
+const SCHEDULE_LABEL_WIDTH = 490;
+const SCHEDULE_LABEL_COLUMNS = 'grid grid-cols-[minmax(0,1fr)_5.75rem_6.5rem] gap-2';
 
 const SEGMENT_LABELS: Record<StrategicWorkplanSegmentType, string> = {
     task: 'Task',
@@ -166,6 +177,15 @@ const StatusBadge: React.FC<{ status: StrategicWorkplanStatus }> = ({ status }) 
     </span>
 );
 
+const ResponsibleBadge: React.FC<{ ownership: StrategicWorkplanOwnership }> = ({ ownership }) => {
+    const option = RESPONSIBLE_OPTIONS.find(candidate => candidate.value === ownership);
+    return (
+        <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-bold ring-1 ring-inset ${option?.style ?? ''}`}>
+            {option?.label ?? ownership}
+        </span>
+    );
+};
+
 const WorkplanTaskEditor: React.FC<{
     task: StrategicWorkplanTask;
     allTasks: StrategicWorkplanTask[];
@@ -198,9 +218,9 @@ const WorkplanTaskEditor: React.FC<{
                     <input value={task.wbs} onChange={event => update('wbs', event.target.value)} maxLength={30} className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 font-medium text-slate-900" />
                 </label>
                 <label className="text-sm font-bold text-slate-700">
-                    Ownership
+                    Responsible
                     <select value={task.ownership} onChange={event => update('ownership', event.target.value as StrategicWorkplanOwnership)} className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 font-medium text-slate-900">
-                        {(['Staff', 'Consultant', 'Joint', 'Unassigned'] as StrategicWorkplanOwnership[]).map(owner => <option key={owner}>{owner}</option>)}
+                        {RESPONSIBLE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                     </select>
                 </label>
                 <label className="text-sm font-bold text-slate-700 md:col-span-2">
@@ -335,7 +355,7 @@ export const StrategicWorkplanWorkspace: React.FC<StrategicWorkplanWorkspaceProp
             if (!persisted) setNotice('The Dillon proposal baseline is ready. Save it to publish the first shared team revision.');
         } catch (loadError) {
             setError((loadError as Error).message);
-            setWorkplan(createStrategicWorkplanBaseline(teamId, userId ?? 'unpublished-baseline'));
+            setWorkplan(current => current ?? createStrategicWorkplanBaseline(teamId, userId ?? 'unpublished-baseline'));
         } finally {
             setLoading(false);
         }
@@ -358,6 +378,13 @@ export const StrategicWorkplanWorkspace: React.FC<StrategicWorkplanWorkspaceProp
             .finally(() => { if (active) setLoading(false); });
         return () => { active = false; };
     }, [teamId, userId, services]);
+
+    useEffect(() => {
+        if (!dirty) return undefined;
+        const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+        window.addEventListener('beforeunload', warn);
+        return () => window.removeEventListener('beforeunload', warn);
+    }, [dirty]);
 
     const changeWorkplan = (next: StrategicWorkplanDocument) => {
         setWorkplan(next);
@@ -647,9 +674,11 @@ export const StrategicWorkplanWorkspace: React.FC<StrategicWorkplanWorkspaceProp
             <header className="border-b border-slate-200 bg-white px-4 py-4 sm:px-6">
                 <div className="mx-auto flex max-w-[1800px] flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
                     <div className="flex items-start gap-3">
-                        <button type="button" onClick={onBack} className="mt-0.5 rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50" aria-label="Back to Strategic Plan workspaces">
-                            <ChevronRight size={19} className="rotate-180" />
-                        </button>
+                        {onBack && (
+                            <button type="button" onClick={onBack} className="mt-0.5 rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50" aria-label="Back to Strategic Plan workspaces">
+                                <ChevronRight size={19} className="rotate-180" />
+                            </button>
+                        )}
                         <div>
                             <div className="flex flex-wrap items-center gap-2">
                                 <h1 className="text-xl font-black text-slate-950 sm:text-2xl">Project Work Plan</h1>
@@ -712,7 +741,7 @@ export const StrategicWorkplanWorkspace: React.FC<StrategicWorkplanWorkspaceProp
                                             <div>
                                                 <div className="text-sm font-black text-slate-900">Revision {version.revision} · {version.audit.editedByName}</div>
                                                 <div className="mt-0.5 text-xs font-semibold text-slate-500">{formatDate(version.audit.editedAt.slice(0, 10))} · {version.audit.summary}</div>
-                                                <div className="mt-1 text-[11px] font-semibold text-slate-400">Authenticated user: {version.audit.editedByUid}</div>
+                                                <div className="mt-1 text-[11px] font-semibold text-slate-400">{version.audit.editedByUid === 'shared-link' ? 'Saved from the share link' : version.audit.editedByUid === 'signed-in-user' ? 'Signed-in user' : `Authenticated user: ${version.audit.editedByUid}`}</div>
                                             </div>
                                             <button
                                                 type="button"
@@ -799,7 +828,7 @@ export const StrategicWorkplanWorkspace: React.FC<StrategicWorkplanWorkspaceProp
                             </label>
                             <Filter size={16} className="text-slate-400" />
                             <select value={phaseFilter} onChange={event => setPhaseFilter(event.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-2 text-sm font-semibold"><option value="all">All phases</option>{phaseOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
-                            <select value={ownerFilter} onChange={event => setOwnerFilter(event.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-2 text-sm font-semibold"><option value="all">All owners</option>{['Staff', 'Consultant', 'Joint', 'Unassigned'].map(owner => <option key={owner}>{owner}</option>)}</select>
+                            <select value={ownerFilter} onChange={event => setOwnerFilter(event.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-2 text-sm font-semibold" aria-label="Filter by responsible party"><option value="all">All responsible</option>{RESPONSIBLE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
                             <select value={statusFilter} onChange={event => setStatusFilter(event.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-2 text-sm font-semibold"><option value="all">All statuses</option>{STRATEGIC_WORKPLAN_STATUSES.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
                             {view === 'full-schedule' && <select value={zoom} onChange={event => setZoom(event.target.value as TimelineZoom)} className="rounded-lg border border-slate-300 px-2.5 py-2 text-sm font-semibold" aria-label="Timeline zoom"><option value="compact">Compact</option><option value="standard">Standard</option><option value="detailed">Detailed</option></select>}
                             {view === 'full-schedule' && (
@@ -843,7 +872,7 @@ export const StrategicWorkplanWorkspace: React.FC<StrategicWorkplanWorkspaceProp
                                     <article key={task.id} className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
                                         <div className="flex items-start justify-between gap-3">
                                             <div className="min-w-0">
-                                                <div className="text-xs font-black uppercase tracking-wide text-[#001C80]">{task.wbs} · {task.ownership}</div>
+                                                <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wide text-[#001C80]">{task.wbs} <ResponsibleBadge ownership={task.ownership} /></div>
                                                 <h3 className="mt-1 text-sm font-black text-slate-900">{task.title}</h3>
                                                 <p className="mt-1 truncate text-xs font-semibold text-slate-500">{task.chapter ?? task.phaseName}</p>
                                             </div>
@@ -871,7 +900,7 @@ export const StrategicWorkplanWorkspace: React.FC<StrategicWorkplanWorkspaceProp
                                     <thead className="bg-slate-50 text-xs font-black uppercase tracking-wide text-slate-500">
                                         <tr>
                                             <th className="px-4 py-3 text-left">Task</th>
-                                            <th className="px-3 py-3 text-left">Owner</th>
+                                            <th className="px-3 py-3 text-left">Responsible</th>
                                             <th className="px-3 py-3 text-left">Baseline window</th>
                                             <th className="px-3 py-3 text-left">Status</th>
                                             <th className="px-3 py-3 text-left">Progress</th>
@@ -886,7 +915,7 @@ export const StrategicWorkplanWorkspace: React.FC<StrategicWorkplanWorkspaceProp
                                                     <div className="font-black text-slate-900">{task.wbs} · {task.title}</div>
                                                     <div className="mt-1 max-w-xl truncate text-xs font-medium text-slate-500">{task.chapter ?? task.phaseName}</div>
                                                 </td>
-                                                <td className="px-3 py-3"><span className="inline-flex items-center gap-1.5 font-bold text-slate-700"><Users size={14} className="text-slate-400" />{task.ownership}</span></td>
+                                                <td className="px-3 py-3"><ResponsibleBadge ownership={task.ownership} /></td>
                                                 <td className="whitespace-nowrap px-3 py-3 text-xs font-semibold text-slate-600">{task.startDate ? `${formatDate(task.startDate)} - ${formatDate(task.endDate)}` : 'Unscheduled in source'}</td>
                                                 <td className="px-3 py-3">
                                                     <select value={task.status} onChange={event => updateTask({ ...task, status: event.target.value as StrategicWorkplanStatus })} className={`rounded-lg border-0 px-2.5 py-2 text-xs font-black ring-1 ring-inset ${STATUS_STYLES[task.status]}`} aria-label={`${task.wbs} status`}>
@@ -912,9 +941,9 @@ export const StrategicWorkplanWorkspace: React.FC<StrategicWorkplanWorkspaceProp
 
                     {view === 'full-schedule' && (
                         <div className={scheduleFullscreen ? 'min-h-0 flex-1 overflow-auto bg-white' : 'max-h-[72vh] overflow-auto'}>
-                            <div style={{ minWidth: 390 + timelineWidth }}>
-                                <div className="sticky top-0 z-20 grid border-b border-slate-300 bg-white" style={{ gridTemplateColumns: `390px ${timelineWidth}px` }}>
-                                    <div className="sticky left-0 z-30 flex items-end border-r border-slate-300 bg-slate-100 px-4 py-3 text-xs font-black uppercase tracking-wide text-slate-600">Task / milestone</div>
+                            <div style={{ minWidth: SCHEDULE_LABEL_WIDTH + timelineWidth }}>
+                                <div className="sticky top-0 z-20 grid border-b border-slate-300 bg-white" style={{ gridTemplateColumns: `${SCHEDULE_LABEL_WIDTH}px ${timelineWidth}px` }}>
+                                    <div className={`sticky left-0 z-30 items-end border-r border-slate-300 bg-slate-100 px-4 py-3 text-xs font-black uppercase tracking-wide text-slate-600 ${SCHEDULE_LABEL_COLUMNS}`}><span>Task / milestone</span><span>Responsible</span><span>Status</span></div>
                                     <div className="relative flex h-14 bg-slate-100">
                                         {monthBuckets.map(month => (
                                             <div key={month.key} className="flex shrink-0 items-end border-r border-slate-300 px-2 pb-2 text-xs font-black text-slate-600" style={{ width: `${widthForRange(month.start, month.end, workplan.scheduleStart, workplan.scheduleEnd)}%` }}>{month.label}</div>
@@ -950,10 +979,11 @@ export const StrategicWorkplanWorkspace: React.FC<StrategicWorkplanWorkspaceProp
                                     };
 
                                     return (
-                                        <div key={task.id} className="grid border-b border-slate-200" style={{ gridTemplateColumns: `390px ${timelineWidth}px` }}>
-                                            <button type="button" onClick={() => setSelectedTaskId(task.id)} className="sticky left-0 z-10 flex min-h-14 items-center justify-between gap-3 border-r border-slate-300 bg-white px-4 py-2 text-left hover:bg-slate-50" aria-label={`Edit ${task.wbs} ${task.title}`}>
-                                                <span className="min-w-0"><span className="block truncate text-sm font-black text-slate-900">{task.wbs} · {task.title}</span><span className="mt-0.5 block truncate text-xs font-semibold text-slate-500">{task.ownership} · {task.chapter ?? task.phaseName}</span></span>
-                                                <StatusBadge status={task.status} />
+                                        <div key={task.id} className="grid border-b border-slate-200" style={{ gridTemplateColumns: `${SCHEDULE_LABEL_WIDTH}px ${timelineWidth}px` }}>
+                                            <button type="button" onClick={() => setSelectedTaskId(task.id)} className={`sticky left-0 z-10 min-h-14 items-center border-r border-slate-300 bg-white px-4 py-2 text-left hover:bg-slate-50 ${SCHEDULE_LABEL_COLUMNS}`} aria-label={`Edit ${task.wbs} ${task.title}`}>
+                                                <span className="min-w-0"><span className="block truncate text-sm font-black text-slate-900">{task.wbs} · {task.title}</span><span className="mt-0.5 block truncate text-xs font-semibold text-slate-500">{task.chapter ?? task.phaseName}</span></span>
+                                                <span><ResponsibleBadge ownership={task.ownership} /></span>
+                                                <span><StatusBadge status={task.status} /></span>
                                             </button>
                                             <div data-timeline-grid className="relative min-h-14 bg-[repeating-linear-gradient(to_right,transparent_0,transparent_calc(1.666%-1px),#e2e8f0_calc(1.666%-1px),#e2e8f0_1.666%)]">
                                                 {todayPosition !== null && <div className="absolute inset-y-0 z-[2] w-px bg-red-500" style={{ left: `${todayPosition}%` }} title={`Today: ${formatDate(today)}`} />}
@@ -1053,7 +1083,7 @@ export const StrategicWorkplanWorkspace: React.FC<StrategicWorkplanWorkspaceProp
                 </section>
 
                 <footer className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs font-semibold text-slate-500">
-                    <span><History size={14} className="mr-1.5 inline" />Each shared save records the authenticated editor and task-field changes in an immutable Firestore version.</span>
+                    <span><History size={14} className="mr-1.5 inline" />Each shared save records the editor and task changes in a permanent version.</span>
                     <span>Current status is project-control information, not approval of Strategic Plan recommendations.</span>
                 </footer>
             </main>

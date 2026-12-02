@@ -28,6 +28,8 @@ interface StrategicPlanWorkspaceProps {
     currentUserId?: string;
     currentUserLabel?: string;
     workplanServices?: StrategicWorkplanWorkspaceServices;
+    initialWorkplanOpen?: boolean;
+    onWorkplanOpenChange?: (open: boolean) => void;
 }
 
 const DAY_TYPES: StrategicPlanDayType[] = ['Weekday', 'Saturday', 'Sunday'];
@@ -269,9 +271,11 @@ export const StrategicPlanWorkspace: React.FC<StrategicPlanWorkspaceProps> = ({
     currentUserId,
     currentUserLabel,
     workplanServices,
+    initialWorkplanOpen = false,
+    onWorkplanOpenChange,
 }) => {
     const [dayType, setDayType] = useState<StrategicPlanDayType>('Weekday');
-    const [section, setSection] = useState<StrategicPlanSection>('overview');
+    const [section, setSection] = useState<StrategicPlanSection>(initialWorkplanOpen ? 'project-workplan' : 'overview');
     const [profile, setProfile] = useState<StrategicPlanServiceProfile | null>(null);
     const [error, setError] = useState<string | null>(null);
 
@@ -286,6 +290,10 @@ export const StrategicPlanWorkspace: React.FC<StrategicPlanWorkspaceProps> = ({
             });
         return () => { active = false; };
     }, []);
+
+    useEffect(() => {
+        onWorkplanOpenChange?.(section === 'project-workplan');
+    }, [onWorkplanOpenChange, section]);
 
     const rows = profile?.rowsByDayType[dayType] || [];
 

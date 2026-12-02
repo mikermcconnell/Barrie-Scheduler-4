@@ -21,6 +21,8 @@ import type { FeatureKey } from '../../utils/features';
 import { isFeatureUnderConstruction } from '../../utils/features';
 import {
     buildAnalyticsWorkspaceHash,
+    buildStrategicWorkplanHash,
+    isStrategicWorkplanHash,
     type AnalyticsWorkspaceView,
 } from '../../utils/workspaces/analyticsWorkspaceRouting';
 import type { ODMatrixDataSummary, GeocodeCache } from '../../utils/od-matrix/odMatrixTypes';
@@ -231,6 +233,9 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({ onClose,
     const { user } = useAuth();
     const toast = useToast();
     const [view, setView] = useState<AnalyticsView>('dashboard');
+    const [strategicWorkplanOpen, setStrategicWorkplanOpen] = useState(() => (
+        Boolean(routePrefix) && isStrategicWorkplanHash(window.location.hash, routePrefix ?? '')
+    ));
     const [odData, setOdData] = useState<ODMatrixDataSummary | null>(null);
     const [odGeocodeCache, setOdGeocodeCache] = useState<GeocodeCache | null>(null);
     const [fleetPlanData, setFleetPlanData] = useState<FleetPlanWorkbook | null>(null);
@@ -495,11 +500,13 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({ onClose,
     useEffect(() => {
         if (!routePrefix || loading || accessLoading || transitAppMetadataQuery.isLoading || !initialViewHandledRef.current) return;
 
-        const nextHash = buildAnalyticsWorkspaceHash(routePrefix, view);
+        const nextHash = view === 'strategic-plan' && strategicWorkplanOpen
+            ? buildStrategicWorkplanHash(routePrefix)
+            : buildAnalyticsWorkspaceHash(routePrefix, view);
         if (window.location.hash !== nextHash) {
             window.location.hash = nextHash;
         }
-    }, [accessLoading, loading, routePrefix, transitAppMetadataQuery.isLoading, view]);
+    }, [accessLoading, loading, routePrefix, strategicWorkplanOpen, transitAppMetadataQuery.isLoading, view]);
 
     // No team guard: show direct team setup instead of a dead-end message.
     if (!team) {
@@ -856,6 +863,8 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({ onClose,
                         ridershipTeamId={performanceDataTeamId || team.id}
                         requestingTeamId={team.id}
                         workplanTeamId={strategicWorkplanTeamId || team.id}
+                        initialWorkplanOpen={strategicWorkplanOpen}
+                        onWorkplanOpenChange={setStrategicWorkplanOpen}
                         currentUserId={user?.uid}
                         currentUserLabel={user?.displayName || user?.email || 'Project team member'}
                     />

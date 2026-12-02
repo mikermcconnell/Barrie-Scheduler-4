@@ -104,6 +104,7 @@ vi.mock('../utils/lazyWithRetry', () => ({
 }));
 
 import App from '../App';
+import { ANALYTICS_WORKSPACE_FEATURES } from '../utils/workspaceAccess';
 
 describe('App resume entry', () => {
   let container: HTMLDivElement;
@@ -192,6 +193,29 @@ describe('App resume entry', () => {
     expect(container.textContent).not.toContain('Where you left off');
     expect(container.textContent).not.toContain('Scheduled Transit · My Drafts');
     expect(localStorage.getItem('scheduler4:fixed-route-resume')).toBeNull();
+  });
+
+  it('opens a shared Project Work Plan link after the recipient signs in', async () => {
+    authState.user = null;
+    ANALYTICS_WORKSPACE_FEATURES.forEach(feature => workspaceAccessState.blockedFeatures.add(feature));
+    window.location.hash = '#planning/strategic-plan/work-plan';
+    flushSync(() => {
+      root.render(<App />);
+    });
+    await vi.waitFor(() => {
+      expect(container.textContent).not.toContain('Mock Planning Data Workspace');
+    });
+    expect(window.location.hash).toBe('#planning/strategic-plan/work-plan');
+
+    authState.user = { uid: 'user-1', email: 'partner@example.com' };
+    workspaceAccessState.blockedFeatures.clear();
+    flushSync(() => {
+      root.render(<App />);
+    });
+    expect(window.location.hash).toBe('#planning/strategic-plan/work-plan');
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Mock Planning Data Workspace: strategic-plan');
+    });
   });
 
   it('keeps a deep link intact while workspace access is loading', () => {

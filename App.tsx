@@ -16,6 +16,7 @@ import { clearLegacyFixedRouteResumeState } from './utils/workspaces/fixedRouteR
 import { useWorkspaceAccess } from './hooks/useWorkspaceAccess';
 import { useWorkspacePreload } from './hooks/useWorkspacePreload';
 import { getPendingInviteCode } from './utils/inviteLinks';
+import { parseSharedWorkplanToken } from './utils/strategic-plan/workplanShareService';
 import { ANALYTICS_WORKSPACE_FEATURES } from './utils/workspaceAccess';
 import { parseAnalyticsWorkspaceViewFromHash } from './utils/workspaces/analyticsWorkspaceRouting';
 import { SimulatorWorkspaceCard } from './components/Performance/SimulatorLink';
@@ -27,6 +28,7 @@ const FixedRouteWorkspace = lazyWithRetry(() => import('./components/workspaces/
 const OperationsWorkspace = lazyWithRetry(() => import('./components/workspaces/OperationsWorkspace').then(module => ({ default: module.OperationsWorkspace })), 'operations-workspace');
 const ParkingWorkspace = lazyWithRetry(() => import('./components/workspaces/ParkingWorkspace').then(module => ({ default: module.ParkingWorkspace })), 'parking-workspace');
 const AnalyticsDashboard = lazyWithRetry(() => import('./components/Analytics/AnalyticsDashboard').then(module => ({ default: module.AnalyticsDashboard })), 'planning-data-workspace');
+const SharedWorkplanPage = lazyWithRetry(() => import('./components/Analytics/SharedWorkplanPage').then(module => ({ default: module.SharedWorkplanPage })), 'shared-workplan-page');
 
 const APP_VIEW_FEATURES: Partial<Record<View, Parameters<typeof isFeatureEnabled>[0]>> = {
   ondemand: 'workspaceOndemand',
@@ -91,17 +93,23 @@ const AppContent: React.FC = () => {
     if (loading || accessLoading) return undefined;
 
     const handler = () => {
+      if (parseSharedWorkplanToken(window.location.hash)) {
+        // The share link opens its own page, outside the signed-in app.
+        window.location.reload();
+        return;
+      }
       const parsedView = parseHashView();
       const nextView = isViewAvailable(parsedView) ? parsedView : 'home';
       setCurrentViewState(nextView);
-      if (nextView === 'home' && window.location.hash) {
+      // Keep a shared link's target until the signed-in user's team has loaded.
+      if (user && hasTeam && nextView === 'home' && window.location.hash) {
         window.location.hash = '';
       }
     };
     handler();
     window.addEventListener('hashchange', handler);
     return () => window.removeEventListener('hashchange', handler);
-  }, [accessLoading, isViewAvailable, loading]);
+  }, [accessLoading, hasTeam, isViewAvailable, loading, user]);
 
   useEffect(() => {
     if (!user) clearLegacyFixedRouteResumeState();
@@ -445,6 +453,15 @@ const WorkspaceLoadingState: React.FC<{ label: string }> = ({ label }) => (
 
 // Main App component with providers
 const App: React.FC = () => {
+  const [sharedWorkplanToken] = useState(() => parseSharedWorkplanToken(window.location.hash));
+  if (sharedWorkplanToken) {
+    return (
+      <Suspense fallback={<WorkspaceLoadingState label="Opening the project work plan..." />}>
+        <SharedWorkplanPage token={sharedWorkplanToken} />
+      </Suspense>
+    );
+  }
+
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>

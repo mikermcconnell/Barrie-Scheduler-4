@@ -190,6 +190,25 @@ describe('StrategicPlanWorkspace', () => {
         expect(container.textContent).toContain('Shared Strategic Workplan for barrie-team');
     });
 
+    it('opens directly on the Project Work Plan from a shared link', async () => {
+        const onWorkplanOpenChange = vi.fn();
+        const linked = document.createElement('div');
+        const linkedRoot = createRoot(linked);
+        await act(async () => linkedRoot.render(
+            <StrategicPlanWorkspace
+                onBack={vi.fn()}
+                requestingTeamId="dillon-team"
+                workplanTeamId="barrie-team"
+                initialWorkplanOpen
+                onWorkplanOpenChange={onWorkplanOpenChange}
+            />,
+        ));
+        await act(async () => { await Promise.resolve(); });
+        expect(linked.textContent).toContain('Shared Strategic Workplan for barrie-team');
+        expect(onWorkplanOpenChange).toHaveBeenLastCalledWith(true);
+        act(() => linkedRoot.unmount());
+    });
+
     it('separates editable project control from the evidence-card library', async () => {
         await act(async () => { await Promise.resolve(); });
         expect(container.textContent).toContain('Shared project control');

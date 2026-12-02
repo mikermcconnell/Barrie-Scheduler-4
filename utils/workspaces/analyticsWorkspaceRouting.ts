@@ -99,6 +99,15 @@ export function buildAnalyticsWorkspaceHash(
     return view === 'dashboard' ? `#${prefix}` : `#${prefix}/${view}`;
 }
 
+/** Link that opens the Strategic Plan workspace directly on the Project Work Plan. */
+export function buildStrategicWorkplanHash(routePrefix: string): string {
+    return `${buildAnalyticsWorkspaceHash(routePrefix, 'strategic-plan')}/work-plan`;
+}
+
+export function isStrategicWorkplanHash(hash: string, routePrefix: string): boolean {
+    return normalizeHashParts(hash).join('/') === normalizeHashParts(buildStrategicWorkplanHash(routePrefix)).join('/');
+}
+
 export function getAnalyticsWorkspaceViewLabel(view: AnalyticsWorkspaceView): string {
     return ANALYTICS_WORKSPACE_VIEW_LABELS[view];
 }

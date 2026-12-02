@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
     buildAnalyticsWorkspaceHash,
+    buildStrategicWorkplanHash,
     getAnalyticsWorkspaceViewLabel,
+    isStrategicWorkplanHash,
     parseAnalyticsWorkspaceViewFromHash,
 } from '../utils/workspaces/analyticsWorkspaceRouting';
 
@@ -17,6 +19,14 @@ describe('analytics workspace routing', () => {
         expect(buildAnalyticsWorkspaceHash('planning', 'strategic-plan')).toBe('#planning/strategic-plan');
         expect(parseAnalyticsWorkspaceViewFromHash('#planning/strategic-plan', 'planning')).toBe('strategic-plan');
         expect(getAnalyticsWorkspaceViewLabel('strategic-plan')).toBe('2027–2032 Strategic Plan');
+    });
+
+    it('deep-links straight to the Strategic Plan Project Work Plan', () => {
+        const hash = buildStrategicWorkplanHash('planning');
+        expect(hash).toBe('#planning/strategic-plan/work-plan');
+        expect(parseAnalyticsWorkspaceViewFromHash(hash, 'planning')).toBe('strategic-plan');
+        expect(isStrategicWorkplanHash(hash, 'planning')).toBe(true);
+        expect(isStrategicWorkplanHash('#planning/strategic-plan', 'planning')).toBe(false);
     });
 
     it('deep-links to Ridership Trends', () => {

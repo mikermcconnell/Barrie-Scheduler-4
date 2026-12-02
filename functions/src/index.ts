@@ -9,6 +9,7 @@ export { sendMonthlyRidershipReport, testMonthlyRidershipReport } from './monthl
 export { buildPeerDigest, testPeerDigest } from './peerDigestJob';
 export { optimizeSchedule } from './optimize';
 export { sharedWorkspaceData } from './sharedWorkspaceData';
+export { strategicWorkplanShare } from './strategicWorkplanShare';
 export { developerSupportAccess } from './developerSupportAccess';
 import { isPrimaryDeveloperEmail } from './developerSupportAccess';
 export { archiveGtfsFeeds } from './gtfsArchiveJob';
