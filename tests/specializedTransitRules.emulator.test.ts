@@ -145,6 +145,19 @@ describeWithEmulators('Specialized Transit aggregate rules', () => {
     if (anonymousWrite.status !== 403) throw new Error(`Expected anonymous Storage write to return 403; received ${anonymousWrite.status}.`);
   }, 30_000);
 
+  it('applies the same access to the workbook history and no other document', async () => {
+    const historyPath = 'teams/team-a/specializedTransitData/history';
+    const manager = environment.authenticatedContext('manager').firestore();
+    const planner = environment.authenticatedContext('planner').firestore();
+    const outsider = environment.authenticatedContext('outsider').firestore();
+    await assertSucceeds(setDoc(doc(manager, historyPath), { schemaVersion: 1, months: {} }));
+    await assertSucceeds(getDoc(doc(planner, historyPath)));
+    await assertFails(getDoc(doc(outsider, historyPath)));
+    await assertFails(setDoc(doc(planner, historyPath), { schemaVersion: 1 }));
+    await assertFails(setDoc(doc(outsider, historyPath), { schemaVersion: 1 }));
+    await assertFails(setDoc(doc(manager, 'teams/team-a/specializedTransitData/other'), { schemaVersion: 1 }));
+  }, 30_000);
+
   it('rejects member and cross-team writes and deletes in both stores', async () => {
     for (const actor of ['planner', 'admin-reader', 'outsider', 'development-tester']) {
       const db = environment.authenticatedContext(actor).firestore();

@@ -169,7 +169,7 @@ export interface MonthlyRidershipReportModel {
 }
 
 /** On Demand daily reports began on August 23, 2026. */
-const ON_DEMAND_DAILY_START_MONTH = '2026-08';
+export const ON_DEMAND_DAILY_START_MONTH = '2026-08';
 
 const SERVICE_LABELS: Record<MonthlyRidershipServiceKey, { label: string; description: string }> = {
     conventional: { label: 'Conventional', description: 'Scheduled bus routes' },
@@ -177,7 +177,7 @@ const SERVICE_LABELS: Record<MonthlyRidershipServiceKey, { label: string; descri
     specialized: { label: 'Specialized', description: 'Accessible door-to-door' },
 };
 
-interface ResolvedMonth {
+export interface ResolvedMonth {
     total: number | null;
     complete: boolean;
     coverage: MonthlyRidershipSourceCoverage | null;
@@ -330,7 +330,7 @@ function estimateMissingDays(
     return estimates;
 }
 
-function resolveDailyMonth(
+export function resolveDailyMonth(
     service: MonthlyRidershipServiceKey,
     monthDates: readonly string[],
     valueFor: (date: string) => number | undefined,
@@ -416,7 +416,7 @@ function weekdayAverage(dates: readonly string[], valueFor: (date: string) => nu
 
 const DAY_TYPE_ORDER: MonthlyRidershipEstimateBasis[] = ['weekday', 'saturday', 'sunday'];
 
-function dayTypeAveragesFor(
+export function dayTypeAveragesFor(
     year: number,
     month: number,
     valueFor: (date: string) => number | undefined,

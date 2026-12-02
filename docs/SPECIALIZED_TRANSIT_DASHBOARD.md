@@ -2,7 +2,7 @@
 
 > Status: active feature development
 > Workspace: Dashboard & Reporting > Specialized Transit
-> Source boundary: monthly Specialized Transit PDFs supplied by an authorized manager
+> Source boundary: monthly Specialized Transit PDFs and the Ridership & Hours workbook, supplied by an authorized manager
 
 ## Purpose
 
@@ -29,6 +29,18 @@ The canonical directory also contains manager-reviewed civic-address queries for
 The approved August-report review adds 70 exact normalized aliases in `utils/specialized-transit/reviewedAddresses.ts`, with building-level civic addresses and evidence links. The other 51 researched labels stay in manual review. Bulk resolution skips deferred labels without spending Permanent Geocoding requests; managers can still use **Find suggestions** and save their own correction. Approved civic addresses override older generic-label holds, but returned coordinates must still pass the address and Barrie-area checks. Separate businesses and entrance labels retain their own IDs and activity; shared addresses do not trigger merges. Existing saved months receive the approved queries through **Resolve unmapped locations**; changing the directory alone does not mutate saved data or mark coordinates manager-reviewed.
 
 Managers can copy the complete unmapped-location research list to the clipboard. The copied text includes every unmapped location across the saved dataset, stable location IDs, aliases, and total pickup-plus-drop-off endpoint touches ordered from highest to lowest activity; it is not limited to the visible review-table page.
+
+## Long-term ridership and hours
+
+The tab opens with a multi-year section built from the `Specialized Transit Ridership & Hours` workbook. It works without any PDF month. A team owner or admin selects **Import workbook** or **Update workbook**. The browser reads the file, and each import replaces all saved months. The app warns before an older workbook replaces newer data. The workbook file is not kept.
+
+- The parser finds each month from its heading in the block layout, so wrong ridership labels (`Feb`, `Risership`) do not matter. The other four column labels must be in the expected order. It ignores the `Data Chart` sheet, which is not kept current.
+- A blank cell is missing evidence, not zero.
+- Service hours are total hours minus deadhead (`DH`), calculated by the app. This measure has full history from 2019. Live hours, which the contractor submits for payment, start in January 2026; they are stored but not used in rates.
+- **Source values to check** lists Hours - DH cells that disagree with the calculation, and consecutive months with the same ridership. These do not block an import. Correct the workbook and import it again to clear them.
+- Change compares the same months of the prior year, and is withheld when one of those months is missing. The completed-year chart leaves out the current partial year; the table includes it with its month count.
+
+The workbook history stays separate from the month-specific PDF view. The monthly email uses its ridership for months without an uploaded monthly report; see `docs/RIDERSHIP_TRENDS.md`.
 
 ## Interpretation
 

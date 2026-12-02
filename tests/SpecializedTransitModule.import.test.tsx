@@ -85,6 +85,10 @@ vi.mock('../utils/specialized-transit/locationResolver', () => ({
   resolveSpecializedTransitLocations: mocks.resolveSpecializedTransitLocations,
 }));
 
+vi.mock('../components/Performance/SpecializedTransitHistorySection', () => ({
+  SpecializedTransitHistorySection: (): null => null,
+}));
+
 vi.mock('../components/Performance/SpecializedTransitMap', () => ({
   SpecializedTransitMap: () => <div data-testid="specialized-transit-map" />,
 }));

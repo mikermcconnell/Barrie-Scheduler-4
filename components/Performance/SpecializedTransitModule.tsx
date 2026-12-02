@@ -65,6 +65,7 @@ import {
   SpecializedTransitMap,
   type SpecializedTransitMapPoint,
 } from "./SpecializedTransitMap";
+import { SpecializedTransitHistorySection } from "./SpecializedTransitHistorySection";
 
 interface SpecializedTransitModuleProps {
   teamId: string;
@@ -1022,6 +1023,8 @@ const SpecializedTransitContent: React.FC<SpecializedTransitModuleProps> = ({ te
           )}
         </section>
       )}
+
+      <SpecializedTransitHistorySection teamId={teamId} canManage={canManage} />
 
       {!month ? (
         <div className="rounded-xl border border-dashed border-gray-300 bg-gray-50 p-10 text-center">

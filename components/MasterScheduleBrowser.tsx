@@ -35,6 +35,7 @@ import type {
     DayType
 } from '../utils/masterScheduleTypes';
 import { buildRouteIdentity } from '../utils/masterScheduleTypes';
+import { getDefaultHolidayCalendar, type HolidayServiceLevel } from '../utils/holidayServiceCalendar';
 import type { MasterRouteTable, MasterTrip } from '../utils/parsers/masterScheduleParser';
 import { buildRoundTripView } from '../utils/parsers/masterScheduleParser';
 import { getRouteColor, getRouteTextColor } from '../utils/config/routeColors';
@@ -69,9 +70,6 @@ function calculateAnnualDays(year: number): Record<DayType, number> {
     return { Weekday: weekdays, Saturday: saturdays, Sunday: sundays };
 }
 
-// Holiday service level types
-type HolidayServiceLevel = 'No Service' | 'Sunday' | 'Saturday' | 'Weekday';
-
 interface Holiday {
     name: string;
     date: Date;
@@ -79,62 +77,16 @@ interface Holiday {
     serviceLevel: HolidayServiceLevel;
 }
 
-// Anonymous Gregorian Easter algorithm
-function computeEasterSunday(year: number): Date {
-    const a = year % 19;
-    const b = Math.floor(year / 100);
-    const c = year % 100;
-    const d = Math.floor(b / 4);
-    const e = b % 4;
-    const f = Math.floor((b + 8) / 25);
-    const g = Math.floor((b - f + 1) / 3);
-    const h = (19 * a + b - d - g + 15) % 30;
-    const i = Math.floor(c / 4);
-    const k = c % 4;
-    const l = (32 + 2 * e + 2 * i - h - k) % 7;
-    const m = Math.floor((a + 11 * h + 22 * l) / 451);
-    const month = Math.floor((h + l - 7 * m + 114) / 31) - 1; // 0-indexed
-    const day = ((h + l - 7 * m + 114) % 31) + 1;
-    return new Date(year, month, day);
-}
-
-// Get Nth weekday of a month (e.g., 3rd Monday of February)
-function getNthWeekday(year: number, month: number, weekday: number, n: number): Date {
-    const first = new Date(year, month, 1);
-    const firstDay = first.getDay();
-    const date = 1 + ((weekday - firstDay + 7) % 7) + (n - 1) * 7;
-    return new Date(year, month, date);
-}
-
-// Get last occurrence of a weekday on or before a date
-function getWeekdayOnOrBefore(year: number, month: number, maxDay: number, weekday: number): Date {
-    const d = new Date(year, month, maxDay);
-    while (d.getDay() !== weekday) {
-        d.setDate(d.getDate() - 1);
-    }
-    return d;
-}
-
 function getDefaultHolidays(year: number): Holiday[] {
-    const easter = computeEasterSunday(year);
-    const goodFriday = new Date(easter);
-    goodFriday.setDate(easter.getDate() - 2);
-
-    const defs: { name: string; date: Date; defaultServiceLevel: HolidayServiceLevel }[] = [
-        { name: "New Year's Day", date: new Date(year, 0, 1), defaultServiceLevel: 'No Service' },
-        { name: 'Family Day', date: getNthWeekday(year, 1, 1, 3), defaultServiceLevel: 'Sunday' },
-        { name: 'Good Friday', date: goodFriday, defaultServiceLevel: 'No Service' },
-        { name: 'Easter Sunday', date: easter, defaultServiceLevel: 'No Service' },
-        { name: 'Victoria Day', date: getWeekdayOnOrBefore(year, 4, 24, 1), defaultServiceLevel: 'No Service' },
-        { name: 'Canada Day', date: new Date(year, 6, 1), defaultServiceLevel: 'Sunday' },
-        { name: 'Civic Holiday', date: getNthWeekday(year, 7, 1, 1), defaultServiceLevel: 'Sunday' },
-        { name: 'Labour Day', date: getNthWeekday(year, 8, 1, 1), defaultServiceLevel: 'Sunday' },
-        { name: 'Thanksgiving', date: getNthWeekday(year, 9, 1, 2), defaultServiceLevel: 'No Service' },
-        { name: 'Christmas Day', date: new Date(year, 11, 25), defaultServiceLevel: 'No Service' },
-        { name: 'Boxing Day', date: new Date(year, 11, 26), defaultServiceLevel: 'Sunday' },
-    ];
-
-    return defs.map(h => ({ ...h, serviceLevel: h.defaultServiceLevel }));
+    return getDefaultHolidayCalendar(year).map(holiday => {
+        const [y, m, d] = holiday.date.split('-').map(Number);
+        return {
+            name: holiday.name,
+            date: new Date(y, m - 1, d),
+            defaultServiceLevel: holiday.serviceLevel,
+            serviceLevel: holiday.serviceLevel,
+        };
+    });
 }
 
 // Get the DayType a date falls on

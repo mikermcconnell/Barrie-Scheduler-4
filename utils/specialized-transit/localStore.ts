@@ -1,10 +1,12 @@
 import {
   SPECIALIZED_TRANSIT_SCHEMA_VERSION,
   type SpecializedTransitDatasetV1,
+  type SpecializedTransitHistory,
   type SpecializedTransitLocationV1,
   type SpecializedTransitMetadata,
   type SpecializedTransitMonthV1,
 } from './types';
+import { parseSpecializedTransitHistory } from './history';
 import { assertSafeSpecializedTransitSegment, parseSpecializedTransitDataset } from './validation';
 
 const DATABASE_NAME = 'scheduler4-specialized-transit-local';
@@ -205,4 +207,19 @@ export async function clearLocalSpecializedTransit(teamIdValue: string, factory?
   } finally {
     database.close();
   }
+}
+
+const historyStorageKey = (teamId: string) => `scheduler4-specialized-transit-history:${assertSafeSpecializedTransitSegment(teamId, 'Team')}`;
+
+export function loadLocalSpecializedTransitHistory(teamId: string): SpecializedTransitHistory | null {
+  const stored = localStorage.getItem(historyStorageKey(teamId));
+  return stored === null ? null : parseSpecializedTransitHistory(JSON.parse(stored));
+}
+
+export function saveLocalSpecializedTransitHistory(teamId: string, history: SpecializedTransitHistory): void {
+  localStorage.setItem(historyStorageKey(teamId), JSON.stringify(history));
+}
+
+export function clearLocalSpecializedTransitHistory(teamId: string): void {
+  localStorage.removeItem(historyStorageKey(teamId));
 }

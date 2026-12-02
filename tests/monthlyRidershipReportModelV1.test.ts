@@ -13,13 +13,8 @@ function augustDates(): string[] {
   return Array.from({ length: 31 }, (_, index) => `2026-08-${String(index + 1).padStart(2, '0')}`);
 }
 
-function priorYearFixedDailyTotals(): Record<string, number> {
-  return Object.fromEntries(Array.from({ length: 31 }, (_, index) => {
-    const date = `2025-08-${String(index + 1).padStart(2, '0')}`;
-    const day = new Date(`${date}T12:00:00Z`).getUTCDay();
-    const boardings = day === 0 ? 500 : day === 6 ? 800 : 1_200;
-    return [date, boardings];
-  }));
+function julyHistory(): Record<string, number> {
+  return Object.fromEntries(Array.from({ length: 31 }, (_, index) => [`2026-07-${String(index + 1).padStart(2, '0')}`, 2_000]));
 }
 
 function fixedProjection(excludedDates: string[] = []): RidershipTrendProjectionV1 {
@@ -56,7 +51,7 @@ describe('monthly ridership report model', () => {
       baseline: RIDERSHIP_TREND_BASELINE,
       fixedProjection: fixedProjection(),
       todProjection: todProjection(),
-      priorYearFixedDailyTotals: priorYearFixedDailyTotals(),
+      fixedDailyHistory: julyHistory(),
       reportMonth: '2026-08',
       generatedAt: GENERATED_AT,
     });
@@ -66,73 +61,66 @@ describe('monthly ridership report model', () => {
     expect(model.allTransit).toEqual({
       total: 31_310,
       complete: true,
+      estimated: false,
       completeDates: augustDates(),
     });
     expect(model.priorYearScheduledTotal).toBe(269_090);
     expect(model.priorYearShare).toBeCloseTo(31_310 / 269_090);
-    expect(model.dayTypes.weekday).toEqual({
-      total: 21_210,
-      observedDays: 21,
-      average: 1_010,
-      priorYearAverage: 1_200,
-      priorYearObservedDays: 21,
-      priorYearShare: 1_010 / 1_200,
-      yearOverYearChange: (1_010 / 1_200) - 1,
-    });
-    expect(model.dayTypes.saturday).toMatchObject({
-      total: 5_050,
-      observedDays: 5,
-      average: 1_010,
-      priorYearAverage: 800,
-      priorYearObservedDays: 5,
-    });
-    expect(model.dayTypes.saturday.yearOverYearChange).toBeCloseTo((1_010 / 800) - 1);
-    expect(model.dayTypes.sunday).toMatchObject({
-      total: 5_050,
-      observedDays: 5,
-      average: 1_010,
-      priorYearAverage: 500,
-      priorYearObservedDays: 5,
-    });
+    // Canada Day and Civic Holiday are left out: July has 22 weekdays and August has 20.
+    const weekdayYearAverage = ((22 * 2_000) + (20 * 1_000)) / 42;
+    expect(model.dayTypes.weekday).toMatchObject({ average: 1_000, observedDays: 20, yearDays: 42 });
+    expect(model.dayTypes.weekday.yearAverage).toBeCloseTo(weekdayYearAverage);
+    expect(model.dayTypes.weekday.change).toBeCloseTo((1_000 / weekdayYearAverage) - 1);
+    expect(model.dayTypes.saturday).toMatchObject({ average: 1_000, observedDays: 5 });
+    expect(model.dayTypes.sunday).toMatchObject({ average: 1_000, observedDays: 5 });
+    expect(model.dayTypeYearAverageFirstMonth).toBe('2026-07');
     expect(model.yearToDateScheduledRoutes).toMatchObject({
-      total: 1_663_133,
+      total: 1_663_443,
       complete: true,
       priorYearTotal: 2_348_346,
     });
     expect(model.projectedAnnualScheduledRoutes.total).toBeCloseTo(
-      (1_663_133 / 2_348_346) * 3_362_338,
+      (1_663_443 / 2_348_346) * 3_362_338,
     );
   });
 
-  it('keeps partial totals, excludes mismatched dates from averages, and suppresses comparison', () => {
+  it('estimates a few missing days and keeps the prior-year comparison', () => {
     const model = buildMonthlyRidershipReportModel({
       baseline: RIDERSHIP_TREND_BASELINE,
       fixedProjection: fixedProjection(['2026-08-10']),
       todProjection: todProjection(['2026-08-11']),
-      priorYearFixedDailyTotals: priorYearFixedDailyTotals(),
       reportMonth: '2026-08',
       generatedAt: GENERATED_AT,
     });
 
-    expect(model.scheduledRoutes.total).toBe(30_000);
-    expect(model.onDemand.total).toBe(300);
-    expect(model.allTransit.total).toBe(30_300);
-    expect(model.allTransit.complete).toBe(false);
-    expect(model.allTransit.completeDates).toHaveLength(29);
-    expect(model.scheduledRoutes.coverage.missingDates).toEqual(['2026-08-10']);
-    expect(model.onDemand.coverage.missingDates).toEqual(['2026-08-11']);
-    expect(model.dayTypes.weekday).toMatchObject({
-      total: 19_190,
-      observedDays: 19,
-      average: 1_010,
-      priorYearAverage: 1_200,
-      priorYearObservedDays: 21,
-      priorYearShare: null,
-      yearOverYearChange: null,
+    expect(model.estimatedDays).toEqual([
+      { service: 'conventional', date: '2026-08-10', riders: 1_000, basis: 'weekday', holiday: null },
+      { service: 'onDemand', date: '2026-08-11', riders: 10, basis: 'weekday', holiday: null },
+    ]);
+    expect(model.allTransit).toMatchObject({ total: 31_310, complete: true, estimated: true });
+    expect(model.scheduledRoutes.coverage).toMatchObject({ observedDays: 30, missingDates: ['2026-08-10'], complete: false });
+    expect(model.priorYearShare).toBeCloseTo(31_310 / 269_090);
+    expect(model.yearToDateScheduledRoutes).toMatchObject({ total: 1_663_443, complete: true, estimated: true, earlierEstimatedDays: 0 });
+    expect(model.dayTypes.weekday.observedDays).toBe(19);
+  });
+
+  it('keeps partial totals and suppresses comparison when too many days are missing', () => {
+    const missing = ['2026-08-10', '2026-08-11', '2026-08-12', '2026-08-13'];
+    const model = buildMonthlyRidershipReportModel({
+      baseline: RIDERSHIP_TREND_BASELINE,
+      fixedProjection: fixedProjection(missing),
+      todProjection: todProjection(),
+      reportMonth: '2026-08',
+      generatedAt: GENERATED_AT,
     });
+
+    expect(model.estimatedDays).toEqual([]);
+    expect(model.scheduledRoutes.total).toBe(27_000);
+    expect(model.allTransit).toMatchObject({ total: 27_310, complete: false, estimated: false });
+    expect(model.scheduledRoutes.coverage.missingDates).toEqual(missing);
     expect(model.priorYearShare).toBeNull();
     expect(model.projectedAnnualScheduledRoutes.total).toBeNull();
-    expect(model.chart.series.at(-1)?.points.at(-1)?.partial).toBe(true);
+    expect(model.chart.series.at(-1)?.points[7].partial).toBe(true);
   });
 
   it('uses the supplied monthly history for a comparable five-year cumulative chart', () => {
@@ -144,14 +132,42 @@ describe('monthly ridership report model', () => {
       generatedAt: GENERATED_AT,
     });
 
-    expect(model.chart.months).toEqual([3, 4, 5, 6, 7, 8]);
+    expect(model.chart.months).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     expect(model.chart.series.map(series => series.year)).toEqual([2022, 2023, 2024, 2025, 2026]);
-    expect(model.chart.series.find(series => series.year === 2025)?.points.at(-1)?.cumulativeTotal).toBe(2_348_346);
-    expect(model.chart.series.find(series => series.year === 2026)?.points.at(-1)).toEqual({
+    expect(model.chart.series.find(series => series.year === 2025)?.points[7].cumulativeTotal).toBe(2_348_346);
+    expect(model.chart.series.find(series => series.year === 2025)?.points[11].cumulativeTotal).toBe(3_362_338);
+    expect(model.chart.series.find(series => series.year === 2026)?.points[8].cumulativeTotal).toBeNull();
+    expect(model.chart.series.find(series => series.year === 2026)?.points[7]).toEqual({
       month: 8,
-      cumulativeTotal: 1_663_133,
+      cumulativeTotal: 1_663_443,
       partial: false,
     });
+  });
+
+  it('reports Specialized on its own without changing any other total', () => {
+    const base = {
+      baseline: RIDERSHIP_TREND_BASELINE,
+      fixedProjection: fixedProjection(),
+      todProjection: todProjection(),
+      reportMonth: '2026-08',
+      generatedAt: GENERATED_AT,
+    };
+    const months = Object.fromEntries([2025, 2026].flatMap(year => Array.from({ length: 8 }, (_, index) => [
+      `${year}-0${index + 1}`, { reportedTrips: year === 2026 ? 3_300 : 3_000, priorYearPercent: null as number | null },
+    ])));
+    const { specialized, ...rest } = buildMonthlyRidershipReportModel({ ...base, specializedMonths: months });
+    const { specialized: none, ...without } = buildMonthlyRidershipReportModel(base);
+
+    expect(rest).toEqual(without);
+    expect(specialized.month).toMatchObject({ total: 3_300, priorYearTotal: 3_000 });
+    expect(specialized.month.yearOverYearChange).toBeCloseTo(0.1);
+    expect(specialized.yearToDate).toMatchObject({ total: 26_400, priorYearTotal: 24_000 });
+    expect(none.month.total).toBeNull();
+
+    const { '2026-03': _gap, ...withGap } = months;
+    expect(buildMonthlyRidershipReportModel({ ...base, specializedMonths: withGap }).specialized.yearToDate.total).toBeNull();
+    const sourceOnly = { '2026-08': { reportedTrips: 3_300, priorYearPercent: 96 } };
+    expect(buildMonthlyRidershipReportModel({ ...base, specializedMonths: sourceOnly }).specialized.month.yearOverYearChange).toBeCloseTo(-0.04);
   });
 
   it('uses a single January chart point and resolves the previous Toronto month across year boundaries', () => {
@@ -161,7 +177,7 @@ describe('monthly ridership report model', () => {
       generatedAt: GENERATED_AT,
     });
 
-    expect(model.chart.months).toEqual([1]);
+    expect(model.chart.series.at(-1)?.points[1].cumulativeTotal).toBeNull();
     expect(getPreviousReportMonth(new Date('2027-01-01T15:00:00.000Z'))).toBe('2026-12');
     expect(getPreviousReportMonth(new Date('2027-01-01T02:00:00.000Z'))).toBe('2026-11');
   });
@@ -178,7 +194,7 @@ describe('monthly ridership report model', () => {
     expect(model.onDemand.total).toBeNull();
     expect(model.allTransit.total).toBe(31_000);
     expect(model.allTransit.complete).toBe(false);
-    expect(model.dayTypes.weekday.average).toBeNull();
+    expect(model.yearToDateScheduledRoutes).toMatchObject({ complete: false, yearOverYearChange: null });
     expect(model.priorYearShare).toBeNull();
   });
 });

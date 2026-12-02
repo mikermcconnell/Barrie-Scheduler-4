@@ -481,9 +481,11 @@ function auditContent(report: MonthlyRidershipReport): Record<string, unknown> {
         priorYearScheduledTotal: model.priorYearScheduledTotal,
         priorYearShare: model.priorYearShare,
         dayTypes: model.dayTypes,
-        priorYearDayTypeCoverage: model.priorYearDayTypeCoverage,
+        dayTypeYearAverageFirstMonth: model.dayTypeYearAverageFirstMonth,
+        estimatedDays: model.estimatedDays,
         yearToDateScheduledRoutes: model.yearToDateScheduledRoutes,
         projectedAnnualScheduledRoutes: model.projectedAnnualScheduledRoutes,
+        specialized: model.specialized,
       },
     };
   }
@@ -547,16 +549,18 @@ async function buildReport(params: {
   templateVersion: MonthlyRidershipTemplateVersion;
 }): Promise<MonthlyRidershipReport> {
   if (params.templateVersion === 1) {
-    const [fixedProjection, todProjection, priorYearFixedDailyTotals] = await Promise.all([
+    const [fixedProjection, todProjection, specializedMonths, specializedHistory] = await Promise.all([
       loadFixedProjection(params),
       loadTodProjection(params),
-      loadPriorYearFixedDailyTotals(params),
+      loadSpecializedMonths(params),
+      loadSpecializedHistory(params),
     ]);
     const model = buildMonthlyRidershipReportModelV1({
       baseline: RIDERSHIP_TREND_BASELINE,
       fixedProjection,
       todProjection,
-      priorYearFixedDailyTotals,
+      fixedDailyHistory: FIXED_DAILY_HISTORY,
+      specializedMonths: mergeSpecializedMonths(specializedMonths, specializedHistory),
       reportMonth: params.reportMonth,
       generatedAt: new Date().toISOString(),
     });

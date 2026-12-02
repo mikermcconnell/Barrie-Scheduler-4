@@ -1,5 +1,12 @@
 // Template 1 of the monthly ridership email (scheduled bus and On Demand only).
 // Kept so the scheduled send can stay on the original email until template 2 is switched on.
+import {
+    dayTypeAveragesFor,
+    ON_DEMAND_DAILY_START_MONTH,
+    resolveDailyMonth,
+    type MonthlyRidershipEstimatedDay,
+    type SpecializedMonthlyRidership,
+} from './monthlyReport';
 import type { TodRidershipProjectionV1 } from './tod';
 import type {
     RidershipTrendBaselineV1,
@@ -20,24 +27,33 @@ export interface MonthlyRidershipSourceCoverage {
     complete: boolean;
 }
 
+export type { MonthlyRidershipEstimatedDay };
+
 export interface MonthlyRidershipSourceMetric {
+    /** Reported riders plus any estimated days. */
     total: number | null;
+    /** True when every expected day is reported or estimated. */
+    complete: boolean;
+    /** Real reports only. */
     coverage: MonthlyRidershipSourceCoverage;
+    estimatedDays: MonthlyRidershipEstimatedDay[];
 }
 
+/** Scheduled bus riders per day of this type, compared with this year's average for the same type. */
 export interface MonthlyRidershipDayTypeMetric {
-    total: number | null;
-    observedDays: number;
     average: number | null;
-    priorYearAverage: number | null;
-    priorYearObservedDays: number;
-    priorYearShare: number | null;
-    yearOverYearChange: number | null;
+    observedDays: number;
+    yearAverage: number | null;
+    yearDays: number;
+    change: number | null;
 }
 
 export interface MonthlyRidershipYearToDateMetric {
     total: number | null;
     complete: boolean;
+    estimated: boolean;
+    /** Estimated days in this year's months before the report month. */
+    earlierEstimatedDays: number;
     priorYearTotal: number | null;
     yearOverYearChange: number | null;
 }
@@ -60,6 +76,12 @@ export interface MonthlyRidershipChartSeries {
     points: MonthlyRidershipChartPoint[];
 }
 
+export interface MonthlyRidershipSpecializedPeriod {
+    total: number | null;
+    priorYearTotal: number | null;
+    yearOverYearChange: number | null;
+}
+
 export interface MonthlyRidershipReportModel {
     schemaVersion: typeof MONTHLY_RIDERSHIP_REPORT_SCHEMA_VERSION;
     reportMonth: string;
@@ -71,14 +93,23 @@ export interface MonthlyRidershipReportModel {
     allTransit: {
         total: number | null;
         complete: boolean;
+        estimated: boolean;
         completeDates: string[];
     };
+    /** Missing days filled with the same-month average of the matching day type. */
+    estimatedDays: MonthlyRidershipEstimatedDay[];
     dayTypes: Record<MonthlyRidershipDayType, MonthlyRidershipDayTypeMetric>;
-    priorYearDayTypeCoverage: MonthlyRidershipSourceCoverage;
+    /** First month in the year average behind `dayTypes`. */
+    dayTypeYearAverageFirstMonth: string | null;
     priorYearScheduledTotal: number | null;
     priorYearShare: number | null;
     yearToDateScheduledRoutes: MonthlyRidershipYearToDateMetric;
     projectedAnnualScheduledRoutes: MonthlyRidershipAnnualProjection;
+    /** Specialized Transit, shown on its own. Never part of any other total in this report. */
+    specialized: {
+        month: MonthlyRidershipSpecializedPeriod;
+        yearToDate: MonthlyRidershipSpecializedPeriod;
+    };
     chart: {
         months: number[];
         series: MonthlyRidershipChartSeries[];
@@ -87,7 +118,9 @@ export interface MonthlyRidershipReportModel {
 
 interface ResolvedMonth {
     total: number | null;
+    complete: boolean;
     coverage: MonthlyRidershipSourceCoverage;
+    estimatedDays: MonthlyRidershipEstimatedDay[];
     source: RidershipTrendSource;
 }
 
@@ -143,142 +176,118 @@ function resolveScheduledMonth(
     projection: RidershipTrendProjectionV1 | null | undefined,
     year: number,
     month: number,
+    generatedDate: string,
 ): ResolvedMonth {
     const key = monthKey(year, month);
     const baselineTotal = baseline.monthlyTotals[key];
     if (typeof baselineTotal === 'number') {
         return {
             total: baselineTotal,
+            complete: true,
             coverage: completeWorkbookCoverage(year, month),
+            estimatedDays: [],
             source: 'workbook',
         };
     }
 
-    const expectedDates = enumerateMonthDates(year, month);
-    const observedDates = expectedDates.filter(date => projection?.dailyTotals[date] !== undefined);
-    const coverage = coverageForDates(expectedDates, observedDates);
-    const total = observedDates.length === 0
-        ? null
-        : observedDates.reduce((sum, date) => sum + (projection?.dailyTotals[date]?.boardings ?? 0), 0);
-    return { total, coverage, source: 'live' };
+    const dates = enumerateMonthDates(year, month);
+    const resolved = resolveDailyMonth('conventional', dates, date => projection?.dailyTotals[date]?.boardings, generatedDate);
+    return {
+        total: resolved.total,
+        complete: resolved.complete,
+        coverage: resolved.coverage ?? coverageForDates(dates, []),
+        estimatedDays: resolved.estimatedDays,
+        source: 'live',
+    };
 }
 
 function resolveTodMonth(
     projection: TodRidershipProjectionV1 | null | undefined,
     year: number,
     month: number,
+    generatedDate: string,
 ): MonthlyRidershipSourceMetric {
-    const expectedDates = enumerateMonthDates(year, month);
-    const observedDates = expectedDates.filter(date => projection?.dailyTotals[date] !== undefined);
+    const dates = enumerateMonthDates(year, month);
+    const resolved = resolveDailyMonth('onDemand', dates, date => projection?.dailyTotals[date], generatedDate);
     return {
-        total: observedDates.length === 0
-            ? null
-            : observedDates.reduce((sum, date) => sum + (projection?.dailyTotals[date] ?? 0), 0),
-        coverage: coverageForDates(expectedDates, observedDates),
+        total: resolved.total,
+        complete: resolved.complete,
+        coverage: resolved.coverage ?? coverageForDates(dates, []),
+        estimatedDays: resolved.estimatedDays,
     };
 }
 
-function dayTypeForDate(date: string): MonthlyRidershipDayType {
-    const day = new Date(`${date}T12:00:00Z`).getUTCDay();
-    if (day === 0) return 'sunday';
-    if (day === 6) return 'saturday';
-    return 'weekday';
+/**
+ * Scheduled bus plus On Demand. Workbook months already combine the two, so live months must
+ * add On Demand to be comparable. The first On Demand month is accepted as partial.
+ */
+function resolveCombinedMonth(
+    baseline: RidershipTrendBaselineV1,
+    projection: RidershipTrendProjectionV1 | null | undefined,
+    todProjection: TodRidershipProjectionV1 | null | undefined,
+    year: number,
+    month: number,
+    generatedDate: string,
+): ResolvedMonth {
+    const scheduled = resolveScheduledMonth(baseline, projection, year, month, generatedDate);
+    if (scheduled.source === 'workbook' || scheduled.total === null) return scheduled;
+    const onDemand = resolveTodMonth(todProjection, year, month, generatedDate);
+    const onDemandUsable = onDemand.total !== null
+        && (onDemand.complete || monthKey(year, month) === ON_DEMAND_DAILY_START_MONTH);
+    return {
+        ...scheduled,
+        total: scheduled.total + (onDemand.total ?? 0),
+        complete: scheduled.complete && onDemandUsable,
+        estimatedDays: [...scheduled.estimatedDays, ...onDemand.estimatedDays],
+    };
 }
 
-function buildDayTypeMetrics(
+function completeReportDates(
     fixedProjection: RidershipTrendProjectionV1 | null | undefined,
     todProjection: TodRidershipProjectionV1 | null | undefined,
     dates: readonly string[],
-    priorYearDates: readonly string[],
-    priorYearFixedDailyTotals: Readonly<Record<string, number>> | null | undefined,
-    currentSourcesComplete: boolean,
-): {
-    completeDates: string[];
-    dayTypes: Record<MonthlyRidershipDayType, MonthlyRidershipDayTypeMetric>;
-    priorYearCoverage: MonthlyRidershipSourceCoverage;
-} {
-    const completeDates = dates.filter(date => (
+): string[] {
+    return dates.filter(date => (
         fixedProjection?.dailyTotals[date] !== undefined
         && todProjection?.dailyTotals[date] !== undefined
     ));
-    const grouped: Record<MonthlyRidershipDayType, number[]> = {
-        weekday: [],
-        saturday: [],
-        sunday: [],
+}
+
+function buildDayTypeMetrics(
+    year: number,
+    month: number,
+    valueFor: (date: string) => number | undefined,
+): { dayTypes: Record<MonthlyRidershipDayType, MonthlyRidershipDayTypeMetric>; firstMonth: string | null } {
+    const averages = dayTypeAveragesFor(year, month, valueFor);
+    const metric = (dayType: MonthlyRidershipDayType): MonthlyRidershipDayTypeMetric => {
+        const row = averages.rows.find(candidate => candidate.basis === dayType);
+        return row
+            ? { average: row.current, observedDays: row.currentDays, yearAverage: row.yearAverage, yearDays: row.yearDays, change: row.change }
+            : { average: null, observedDays: 0, yearAverage: null, yearDays: 0, change: null };
     };
-    const priorYearGrouped: Record<MonthlyRidershipDayType, number[]> = {
-        weekday: [],
-        saturday: [],
-        sunday: [],
-    };
-
-    for (const date of completeDates) {
-        grouped[dayTypeForDate(date)].push(
-            (fixedProjection?.dailyTotals[date]?.boardings ?? 0)
-            + (todProjection?.dailyTotals[date] ?? 0),
-        );
-    }
-
-    const priorYearObservedDates = priorYearDates.filter(date => (
-        priorYearFixedDailyTotals?.[date] !== undefined
-        || fixedProjection?.dailyTotals[date]?.boardings !== undefined
-    ));
-    for (const date of priorYearObservedDates) {
-        priorYearGrouped[dayTypeForDate(date)].push(
-            priorYearFixedDailyTotals?.[date]
-            ?? fixedProjection?.dailyTotals[date]?.boardings
-            ?? 0,
-        );
-    }
-    const priorYearCoverage = coverageForDates(priorYearDates, priorYearObservedDates);
-
     return {
-        completeDates,
-        dayTypes: Object.fromEntries(
-            (Object.entries(grouped) as Array<[MonthlyRidershipDayType, number[]]>).map(([dayType, values]) => {
-                const total = values.length === 0 ? null : values.reduce((sum, value) => sum + value, 0);
-                const priorYearValues = priorYearGrouped[dayType];
-                const priorYearTotal = priorYearValues.length === 0
-                    ? null
-                    : priorYearValues.reduce((sum, value) => sum + value, 0);
-                const average = total === null ? null : total / values.length;
-                const priorYearAverage = priorYearTotal === null ? null : priorYearTotal / priorYearValues.length;
-                const priorYearShare = currentSourcesComplete
-                    && priorYearCoverage.complete
-                    && average !== null
-                    && priorYearAverage !== null
-                    && priorYearAverage > 0
-                    ? average / priorYearAverage
-                    : null;
-                return [dayType, {
-                    total,
-                    observedDays: values.length,
-                    average,
-                    priorYearAverage,
-                    priorYearObservedDays: priorYearValues.length,
-                    priorYearShare,
-                    yearOverYearChange: priorYearShare === null ? null : priorYearShare - 1,
-                }];
-            }),
-        ) as Record<MonthlyRidershipDayType, MonthlyRidershipDayTypeMetric>,
-        priorYearCoverage,
+        dayTypes: { weekday: metric('weekday'), saturday: metric('saturday'), sunday: metric('sunday') },
+        firstMonth: averages.firstMonth,
     };
 }
 
-function resolveScheduledPeriod(
+function resolveCombinedPeriod(
     baseline: RidershipTrendBaselineV1,
     projection: RidershipTrendProjectionV1 | null | undefined,
+    todProjection: TodRidershipProjectionV1 | null | undefined,
     year: number,
     finalMonth: number,
-): { total: number | null; complete: boolean } {
+    generatedDate: string,
+): { total: number | null; complete: boolean; estimatedDays: MonthlyRidershipEstimatedDay[] } {
     const months = Array.from({ length: finalMonth }, (_, index) => index + 1)
-        .map(month => resolveScheduledMonth(baseline, projection, year, month));
+        .map(month => resolveCombinedMonth(baseline, projection, todProjection, year, month, generatedDate));
     const available = months.filter(month => month.total !== null);
     return {
         total: available.length === 0
             ? null
             : available.reduce((sum, month) => sum + (month.total ?? 0), 0),
-        complete: months.length > 0 && months.every(month => month.coverage.complete && month.total !== null),
+        complete: months.length > 0 && months.every(month => month.complete && month.total !== null),
+        estimatedDays: months.flatMap(month => month.estimatedDays),
     };
 }
 
@@ -290,14 +299,13 @@ function mergeSource(current: RidershipTrendSource, next: RidershipTrendSource):
 function buildChartSeries(
     baseline: RidershipTrendBaselineV1,
     projection: RidershipTrendProjectionV1 | null | undefined,
+    todProjection: TodRidershipProjectionV1 | null | undefined,
     reportYear: number,
     reportMonth: number,
+    generatedDate: string,
 ): { months: number[]; series: MonthlyRidershipChartSeries[] } {
-    const firstDisplayedMonth = Math.max(1, reportMonth - 5);
-    const months = Array.from(
-        { length: reportMonth - firstDisplayedMonth + 1 },
-        (_, index) => firstDisplayedMonth + index,
-    );
+    // Earlier years run to December so the chart shows where each one ended.
+    const months = Array.from({ length: 12 }, (_, index) => index + 1);
     const years = Array.from({ length: 5 }, (_, index) => reportYear - 4 + index);
 
     return {
@@ -308,8 +316,9 @@ function buildChartSeries(
             let source: RidershipTrendSource | null = null;
             const pointsByMonth = new Map<number, MonthlyRidershipChartPoint>();
 
-            for (let month = 1; month <= reportMonth; month += 1) {
-                const resolved = resolveScheduledMonth(baseline, projection, year, month);
+            const finalMonth = year === reportYear ? reportMonth : 12;
+            for (let month = 1; month <= finalMonth; month += 1) {
+                const resolved = resolveCombinedMonth(baseline, projection, todProjection, year, month, generatedDate);
                 source = source === null ? resolved.source : mergeSource(source, resolved.source);
                 if (resolved.total === null || hasGap) {
                     hasGap = true;
@@ -320,7 +329,7 @@ function buildChartSeries(
                 pointsByMonth.set(month, {
                     month,
                     cumulativeTotal,
-                    partial: !resolved.coverage.complete,
+                    partial: !resolved.complete,
                 });
             }
 
@@ -334,6 +343,31 @@ function buildChartSeries(
                 }),
             };
         }),
+    };
+}
+
+function buildSpecialized(
+    months: Readonly<Record<string, SpecializedMonthlyRidership>> | null | undefined,
+    year: number,
+    month: number,
+): MonthlyRidershipReportModel['specialized'] {
+    const period = (total: number | null, priorYearTotal: number | null): MonthlyRidershipSpecializedPeriod => ({
+        total,
+        priorYearTotal,
+        yearOverYearChange: total !== null && priorYearTotal !== null && priorYearTotal > 0 ? (total / priorYearTotal) - 1 : null,
+    });
+    const monthTotal = (y: number, m: number): number | null => months?.[monthKey(y, m)]?.reportedTrips ?? null;
+    // A year to date is shown only when every month has a report.
+    const yearToDate = (y: number): number | null => Array.from({ length: month }, (_, index) => monthTotal(y, index + 1))
+        .reduce<number | null>((sum, value) => (sum === null || value === null ? null : sum + value), 0);
+    const current = period(monthTotal(year, month), monthTotal(year - 1, month));
+    const percent = months?.[monthKey(year, month)]?.priorYearPercent ?? null;
+    return {
+        // Without last year's count, use the percentage printed on the source report.
+        month: current.yearOverYearChange === null && current.total !== null && percent !== null && percent > 0
+            ? { ...current, yearOverYearChange: (percent / 100) - 1 }
+            : current,
+        yearToDate: period(yearToDate(year), yearToDate(year - 1)),
     };
 }
 
@@ -356,43 +390,38 @@ export function buildMonthlyRidershipReportModel(input: {
     baseline: RidershipTrendBaselineV1;
     fixedProjection?: RidershipTrendProjectionV1 | null;
     todProjection?: TodRidershipProjectionV1 | null;
-    priorYearFixedDailyTotals?: Readonly<Record<string, number>> | null;
+    /** Daily STREETS boardings from before the projection cutover, for the day-type averages. */
+    fixedDailyHistory?: Readonly<Record<string, number>> | null;
+    specializedMonths?: Readonly<Record<string, SpecializedMonthlyRidership>> | null;
     reportMonth: string;
     generatedAt: string;
 }): MonthlyRidershipReportModel {
     const { year, month } = parseMonthKey(input.reportMonth);
+    const generatedDate = input.generatedAt.slice(0, 10);
     const expectedDates = enumerateMonthDates(year, month);
-    const priorYearExpectedDates = enumerateMonthDates(year - 1, month);
-    const scheduledRoutes = resolveScheduledMonth(input.baseline, input.fixedProjection, year, month);
-    const onDemand = resolveTodMonth(input.todProjection, year, month);
-    const allTransitComplete = scheduledRoutes.coverage.complete && onDemand.coverage.complete;
-    const { completeDates, dayTypes, priorYearCoverage } = buildDayTypeMetrics(
-        input.fixedProjection,
-        input.todProjection,
-        expectedDates,
-        priorYearExpectedDates,
-        input.priorYearFixedDailyTotals,
-        allTransitComplete,
+    const scheduledRoutes = resolveScheduledMonth(input.baseline, input.fixedProjection, year, month, generatedDate);
+    const onDemand = resolveTodMonth(input.todProjection, year, month, generatedDate);
+    const allTransitComplete = scheduledRoutes.complete && onDemand.complete;
+    const estimatedDays = [...scheduledRoutes.estimatedDays, ...onDemand.estimatedDays];
+    const { dayTypes, firstMonth } = buildDayTypeMetrics(
+        year,
+        month,
+        date => input.fixedProjection?.dailyTotals[date]?.boardings ?? input.fixedDailyHistory?.[date],
     );
     const allTransitTotal = scheduledRoutes.total === null && onDemand.total === null
         ? null
         : (scheduledRoutes.total ?? 0) + (onDemand.total ?? 0);
-    const priorYearScheduled = resolveScheduledMonth(
-        input.baseline,
-        input.fixedProjection,
-        year - 1,
-        month,
-    );
+    const priorYearScheduled = resolveCombinedMonth(input.baseline, input.fixedProjection, input.todProjection, year - 1, month, generatedDate);
     const priorYearShare = allTransitComplete
-        && priorYearScheduled.coverage.complete
+        && priorYearScheduled.complete
         && allTransitTotal !== null
         && priorYearScheduled.total !== null
         && priorYearScheduled.total > 0
         ? allTransitTotal / priorYearScheduled.total
         : null;
-    const yearToDateScheduled = resolveScheduledPeriod(input.baseline, input.fixedProjection, year, month);
-    const priorYearToDateScheduled = resolveScheduledPeriod(input.baseline, input.fixedProjection, year - 1, month);
-    const priorYearAnnualScheduled = resolveScheduledPeriod(input.baseline, input.fixedProjection, year - 1, 12);
+    const yearToDateScheduled = resolveCombinedPeriod(input.baseline, input.fixedProjection, input.todProjection, year, month, generatedDate);
+    const priorYearToDateScheduled = resolveCombinedPeriod(input.baseline, input.fixedProjection, input.todProjection, year - 1, month, generatedDate);
+    const priorYearAnnualScheduled = resolveCombinedPeriod(input.baseline, input.fixedProjection, input.todProjection, year - 1, 12, generatedDate);
     const yearToDateShare = yearToDateScheduled.complete
         && priorYearToDateScheduled.complete
         && yearToDateScheduled.total !== null
@@ -414,21 +443,27 @@ export function buildMonthlyRidershipReportModel(input: {
         generatedAt: input.generatedAt,
         scheduledRoutes: {
             total: scheduledRoutes.total,
+            complete: scheduledRoutes.complete,
             coverage: scheduledRoutes.coverage,
+            estimatedDays: scheduledRoutes.estimatedDays,
         },
         onDemand,
         allTransit: {
             total: allTransitTotal,
             complete: allTransitComplete,
-            completeDates,
+            estimated: estimatedDays.length > 0,
+            completeDates: completeReportDates(input.fixedProjection, input.todProjection, expectedDates),
         },
+        estimatedDays,
         dayTypes,
-        priorYearDayTypeCoverage: priorYearCoverage,
+        dayTypeYearAverageFirstMonth: firstMonth,
         priorYearScheduledTotal: priorYearScheduled.total,
         priorYearShare,
         yearToDateScheduledRoutes: {
             total: yearToDateScheduled.total,
             complete: yearToDateScheduled.complete,
+            estimated: yearToDateScheduled.estimatedDays.length > 0,
+            earlierEstimatedDays: yearToDateScheduled.estimatedDays.length - estimatedDays.length,
             priorYearTotal: priorYearToDateScheduled.total,
             yearOverYearChange: yearToDateShare === null ? null : yearToDateShare - 1,
         },
@@ -441,6 +476,7 @@ export function buildMonthlyRidershipReportModel(input: {
                 ? (projectedAnnualTotal / priorYearAnnualScheduled.total) - 1
                 : null,
         },
-        chart: buildChartSeries(input.baseline, input.fixedProjection, year, month),
+        specialized: buildSpecialized(input.specializedMonths, year, month),
+        chart: buildChartSeries(input.baseline, input.fixedProjection, input.todProjection, year, month, generatedDate),
     };
 }

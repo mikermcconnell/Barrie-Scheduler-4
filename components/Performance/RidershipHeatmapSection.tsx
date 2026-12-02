@@ -1,34 +1,16 @@
 import { usePerformanceAggregation } from './performanceAggregation';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { FileSpreadsheet } from 'lucide-react';
 import type {
     PerformanceDataSummary, RouteRidershipHeatmap,
 } from '../../utils/performanceDataTypes';
 import { getRouteColor, getRouteTextColor } from '../../utils/config/routeColors';
+import { heatmapCellRgb, heatmapTextColor } from '../../utils/ridershipHeatmapColors';
 
 // ─── Color helpers ───────────────────────────────────────────────────
 
-/** Sqrt-scaled color interpolation for better low-value visibility. */
 function interpolateColor(value: number, max: number, channel: 'green' | 'purple'): string {
-    if (value === 0 || max === 0) return '#ffffff';
-    const ratio = Math.sqrt(Math.min(value / max, 1)); // sqrt for better spread
-    if (channel === 'green') {
-        // white → #22c55e (green-500)
-        const r = Math.round(255 - ratio * 221);
-        const g = Math.round(255 - ratio * 58);
-        const b = Math.round(255 - ratio * 161);
-        return `rgb(${r}, ${g}, ${b})`;
-    }
-    // white → #a78bfa (violet-400)
-    const r = Math.round(255 - ratio * 88);
-    const g = Math.round(255 - ratio * 116);
-    const b = Math.round(255 - ratio * 5);
-    return `rgb(${r}, ${g}, ${b})`;
-}
-
-function textColor(value: number, max: number): string {
-    if (max === 0) return '#6b7280';
-    const ratio = Math.sqrt(Math.min(value / max, 1));
-    return ratio > 0.55 ? '#ffffff' : '#374151';
+    return `rgb(${heatmapCellRgb(value, max, channel).join(', ')})`;
 }
 
 function fmtVal(v: number): string {
@@ -150,6 +132,8 @@ export const RidershipHeatmapSection: React.FC<Props> = ({ data }) => {
     const [hoveredCell, setHoveredCell] = useState<{ row: number; col: number } | null>(null);
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [hideEmptyStops, setHideEmptyStops] = useState(true);
+    const [exporting, setExporting] = useState(false);
+    const [exportError, setExportError] = useState(false);
 
     const toggleFullscreen = useCallback(() => setIsFullscreen(prev => !prev), []);
 
@@ -260,6 +244,29 @@ export const RidershipHeatmapSection: React.FC<Props> = ({ data }) => {
         );
     }
 
+    const handleExport = async () => {
+        setExporting(true);
+        setExportError(false);
+        try {
+            const { exportRidershipHeatmap } = await import('../../utils/ridershipHeatmapExport');
+            await exportRidershipHeatmap({
+                heatmap: merged,
+                stopIndices: visibleStopIndices,
+                maxBoard,
+                maxAlight,
+                dates: filtered.map(d => d.date),
+                valuesLabel: mode === 'average'
+                    ? `Averages / ${unit}, based on ${divisor} covered days`
+                    : 'Totals for the period',
+            });
+        } catch (error) {
+            console.error('Ridership heatmap export failed:', error);
+            setExportError(true);
+        } finally {
+            setExporting(false);
+        }
+    };
+
     const tripCount = merged.trips.length;
     const visibleStopCount = visibleStopIndices.length;
     // +1 pair of columns for row totals
@@ -300,6 +307,19 @@ export const RidershipHeatmapSection: React.FC<Props> = ({ data }) => {
                     <span className="text-xs text-gray-400">
                         {filtered.length} day{filtered.length !== 1 ? 's' : ''} · {tripCount} trips · {merged.stops.length} stops
                     </span>
+                    {exportError && (
+                        <span role="alert" className="text-xs font-medium text-red-600">Export failed. Try again.</span>
+                    )}
+                    <button
+                        type="button"
+                        onClick={handleExport}
+                        disabled={exporting}
+                        className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-emerald-700 px-3 py-2 text-xs font-bold text-white shadow-sm transition-colors hover:bg-emerald-800 disabled:opacity-60"
+                        title="Download the heatmap shown here as a formatted Excel file"
+                    >
+                        <FileSpreadsheet size={15} aria-hidden="true" />
+                        {exporting ? 'Exporting…' : 'Export to Excel'}
+                    </button>
                     <button
                         onClick={toggleFullscreen}
                         className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-gray-600 transition-colors"
@@ -433,7 +453,7 @@ export const RidershipHeatmapSection: React.FC<Props> = ({ data }) => {
                                                 } ${isAxisHighlight && !isHovered ? 'opacity-80' : ''}`}
                                                 style={isNull ? nullStyle : {
                                                     backgroundColor: interpolateColor(board, maxBoard, 'green'),
-                                                    color: textColor(board, maxBoard),
+                                                    color: heatmapTextColor(board, maxBoard),
                                                 }}
                                                 title={isNull ? `${stop.stopName}: not served by ${trip.terminalDepartureTime} trip` : `${stop.stopName} · ${trip.terminalDepartureTime}\nBoard: ${board}`}
                                                 onMouseEnter={() => setHoveredCell({ row: si, col: ti })}
@@ -447,7 +467,7 @@ export const RidershipHeatmapSection: React.FC<Props> = ({ data }) => {
                                                 } ${isAxisHighlight && !isHovered ? 'opacity-80' : ''}`}
                                                 style={isNull ? nullStyle : {
                                                     backgroundColor: interpolateColor(alight, maxAlight, 'purple'),
-                                                    color: textColor(alight, maxAlight),
+                                                    color: heatmapTextColor(alight, maxAlight),
                                                 }}
                                                 title={isNull ? `${stop.stopName}: not served by ${trip.terminalDepartureTime} trip` : `${stop.stopName} · ${trip.terminalDepartureTime}\nAlight: ${alight}`}
                                                 onMouseEnter={() => setHoveredCell({ row: si, col: ti })}

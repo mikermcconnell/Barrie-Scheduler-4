@@ -94,3 +94,26 @@ export interface SpecializedTransitParsedCommonLocations {
   locations: Record<string, SpecializedTransitLocationV1>;
   recurringDemand: SpecializedTransitMonthV1['recurringDemand'];
 }
+
+export const SPECIALIZED_TRANSIT_HISTORY_SCHEMA_VERSION = 1 as const;
+
+/** One month from the Ridership & Hours workbook. A blank source cell stays null, never zero. */
+export interface SpecializedTransitHistoryMonth {
+  ridership: number | null;
+  /** Hours the contractor submits for payment. The workbook has these from January 2026. */
+  liveHours: number | null;
+  totalHours: number | null;
+  deadheadHours: number | null;
+  /** Total hours minus deadhead. This is the service-hours measure for riders per hour. */
+  serviceHours: number | null;
+}
+
+export interface SpecializedTransitHistory {
+  schemaVersion: typeof SPECIALIZED_TRANSIT_HISTORY_SCHEMA_VERSION;
+  months: Record<string, SpecializedTransitHistoryMonth>;
+  /** Plain-language source values a manager should check. They do not block the import. */
+  checks: string[];
+  sourceFileName: string;
+  updatedAt: string;
+  updatedBy: string;
+}

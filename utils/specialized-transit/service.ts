@@ -1,9 +1,11 @@
-import { doc, getDoc, runTransaction, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, runTransaction, serverTimestamp, setDoc } from 'firebase/firestore';
 import { deleteObject, getBytes, ref, uploadBytes } from 'firebase/storage';
 import { db, storage } from '../firebase';
 import {
+  SPECIALIZED_TRANSIT_HISTORY_SCHEMA_VERSION,
   SPECIALIZED_TRANSIT_SCHEMA_VERSION,
   type SpecializedTransitDatasetV1,
+  type SpecializedTransitHistory,
   type SpecializedTransitMetadata,
   type SpecializedTransitMonthV1,
   type SpecializedTransitLocationV1,
@@ -13,13 +15,18 @@ import {
   isSpecializedTransitStoragePath,
   parseSpecializedTransitDataset,
 } from './validation';
+import { parseSpecializedTransitHistory, type SpecializedTransitHistoryParseResult } from './history';
 import {
   clearLocalSpecializedTransit,
+  clearLocalSpecializedTransitHistory,
   loadLocalSpecializedTransit,
+  loadLocalSpecializedTransitHistory,
   saveLocalSpecializedTransit,
+  saveLocalSpecializedTransitHistory,
 } from './localStore';
 
 const metadataRef = (teamId: string) => doc(db, 'teams', teamId, 'specializedTransitData', 'metadata');
+const historyRef = (teamId: string) => doc(db, 'teams', teamId, 'specializedTransitData', 'history');
 const storagePrefix = (teamId: string) => `teams/${teamId}/specializedTransitData/`;
 
 export function isLocalSpecializedTransitMode(): boolean {
@@ -145,6 +152,35 @@ export async function saveSpecializedTransitDataset(input: {
 export async function clearLocalSpecializedTransitDataset(teamId: string): Promise<void> {
   if (!isLocalSpecializedTransitMode()) throw new Error('Local Specialized Transit data can only be cleared on localhost.');
   await clearLocalSpecializedTransit(teamId);
+  clearLocalSpecializedTransitHistory(teamId);
+}
+
+export async function getSpecializedTransitHistory(teamId: string): Promise<SpecializedTransitHistory | null> {
+  assertSafeSpecializedTransitSegment(teamId, 'Team');
+  if (isLocalSpecializedTransitMode()) return loadLocalSpecializedTransitHistory(teamId);
+  const snapshot = await getDoc(historyRef(teamId));
+  return snapshot.exists() ? parseSpecializedTransitHistory(snapshot.data()) : null;
+}
+
+/** Replaces the team's history with one workbook's values. The workbook file is not kept. */
+export async function saveSpecializedTransitHistory(input: SpecializedTransitHistoryParseResult & {
+  teamId: string;
+  userId: string;
+  sourceFileName: string;
+}): Promise<SpecializedTransitHistory> {
+  const teamId = assertSafeSpecializedTransitSegment(input.teamId, 'Team');
+  const userId = assertSafeSpecializedTransitSegment(input.userId, 'User');
+  const history = parseSpecializedTransitHistory({
+    schemaVersion: SPECIALIZED_TRANSIT_HISTORY_SCHEMA_VERSION,
+    months: input.months,
+    checks: input.checks,
+    sourceFileName: input.sourceFileName,
+    updatedAt: new Date().toISOString(),
+    updatedBy: userId,
+  });
+  if (isLocalSpecializedTransitMode()) saveLocalSpecializedTransitHistory(teamId, history);
+  else await setDoc(historyRef(teamId), history);
+  return history;
 }
 
 export { parseSpecializedTransitDataset } from './validation';
