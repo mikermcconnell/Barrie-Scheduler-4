@@ -18,7 +18,7 @@ import { useWorkspacePreload } from './hooks/useWorkspacePreload';
 import { getPendingInviteCode } from './utils/inviteLinks';
 import { parseSharedWorkplanToken } from './utils/strategic-plan/workplanShareService';
 import { ANALYTICS_WORKSPACE_FEATURES } from './utils/workspaceAccess';
-import { parseAnalyticsWorkspaceViewFromHash } from './utils/workspaces/analyticsWorkspaceRouting';
+import { isStrategicWorkplanHash, parseAnalyticsWorkspaceViewFromHash } from './utils/workspaces/analyticsWorkspaceRouting';
 import { SimulatorWorkspaceCard } from './components/Performance/SimulatorLink';
 import { SIMULATOR_TEAM_TABS } from './utils/simulatorLink';
 
@@ -101,8 +101,9 @@ const AppContent: React.FC = () => {
       const parsedView = parseHashView();
       const nextView = isViewAvailable(parsedView) ? parsedView : 'home';
       setCurrentViewState(nextView);
-      // Keep a shared link's target until the signed-in user's team has loaded.
-      if (user && hasTeam && nextView === 'home' && window.location.hash) {
+      // Keep only the Project Work Plan link until the recipient's team has loaded; clear every other restricted URL.
+      const awaitingWorkplanSignIn = !(user && hasTeam) && isStrategicWorkplanHash(window.location.hash, 'planning');
+      if (nextView === 'home' && window.location.hash && !awaitingWorkplanSignIn) {
         window.location.hash = '';
       }
     };

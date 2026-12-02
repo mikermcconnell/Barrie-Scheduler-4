@@ -11,6 +11,7 @@ import {
 /**
  * "Anyone with the link can edit" access to one Strategic Plan Project Work Plan.
  *
+ * Links look like `/#shared-plan/TOKEN` and open `components/Analytics/SharedWorkplanPage.tsx`.
  * The link holds a random 256-bit token. Firestore stores only its SHA-256 hash, in
  * `strategicWorkplanShareLinks/{hash}`, a collection no client can read or write.
  * Turn a link off by setting `enabled` to false.

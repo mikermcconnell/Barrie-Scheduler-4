@@ -218,6 +218,22 @@ describe('App resume entry', () => {
     });
   });
 
+  it('still clears other restricted links for signed-out visitors', async () => {
+    authState.user = null;
+    ANALYTICS_WORKSPACE_FEATURES.forEach(feature => workspaceAccessState.blockedFeatures.add(feature));
+    workspaceAccessState.blockedFeatures.add('workspaceFixedRoute');
+
+    for (const hash of ['#fixed', '#planning/strategic-plan']) {
+      window.location.hash = hash;
+      flushSync(() => {
+        root.render(<App />);
+      });
+      await vi.waitFor(() => {
+        expect(window.location.hash).toBe('');
+      });
+    }
+  });
+
   it('keeps a deep link intact while workspace access is loading', () => {
     workspaceAccessState.loading = true;
     window.location.hash = '#operations/performance/ridership';
