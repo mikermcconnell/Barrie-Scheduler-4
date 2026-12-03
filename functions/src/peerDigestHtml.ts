@@ -10,6 +10,7 @@ import {
   PeerDigestItem,
   sourceLabel,
 } from './peerDigest';
+import { officialQuietAgencies } from './peerDigestSources';
 
 /** City of Barrie brand: dark blue #1F4E79 and tints of it, Arial. */
 const BRAND = '#1F4E79';
@@ -21,6 +22,8 @@ const FONT = 'Arial,Helvetica,sans-serif';
 const INK = '#1F2937';
 const MUTED = '#5F6B7A';
 const IMPORTANCE_ACCENT = { high: BRAND, medium: '#8FB0CF', low: '#D5DEE8' } as const;
+/** Marks the section as a new feature in the daily report. */
+const NEW_BADGE = `<span style="font-size:11px;background:#F2C14E;color:${BRAND_DARK};border-radius:3px;padding:2px 7px;vertical-align:middle;letter-spacing:0.5px;">NEW</span>`;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 function esc(value: string): string {
@@ -139,18 +142,21 @@ export function buildPeerDigestSection(doc: PeerDigestDoc | null | undefined): s
     ? `<table width="100%" cellpadding="0" cellspacing="0">${content.items.map(itemRow).join('')}</table>`
     : `<div style="font-size:13px;color:${MUTED};padding:10px 0;">A quiet week: no peer news relevant to Barrie.</div>`;
 
-  const quiet = content.quietAgencies.length
-    ? `<div style="font-size:11px;color:${MUTED};margin-top:4px;line-height:1.5;"><b style="color:${BRAND};">Nothing new:</b> ${esc(content.quietAgencies.join(', '))}.</div>`
+  // Cleaned again here so digests stored before the fix also show official names, once each.
+  const quietAgencies = officialQuietAgencies(content.quietAgencies);
+  const quiet = quietAgencies.length
+    ? `<div style="font-size:11px;color:${MUTED};margin-top:4px;line-height:1.5;"><b style="color:${BRAND};">Nothing new:</b> ${esc(quietAgencies.join(', '))}.</div>`
     : '';
 
   return `
-    <div style="font-family:${FONT};">
+    <div id="peer-agency-watch" style="font-family:${FONT};">
       <table width="100%" cellpadding="0" cellspacing="0" style="margin:26px 0 12px;border-bottom:3px solid ${BRAND};">
         <tr><td style="padding:0 0 6px;font-family:${FONT};">
-          <div style="font-size:19px;font-weight:bold;color:${BRAND};">Peer Agency Watch</div>
+          <div style="font-size:19px;font-weight:bold;color:${BRAND};">Peer Agency Watch ${NEW_BADGE}</div>
           <div style="font-size:11px;color:${MUTED};margin-top:2px;">${esc(subtitle)}</div>
         </td></tr>
       </table>
+      <div style="background:${BRAND_TINT};border:1px solid ${BRAND_LINE};border-radius:6px;padding:8px 12px;margin:0 0 12px;font-size:12px;line-height:1.5;color:${INK};"><b style="color:${BRAND};">New feature:</b> every Monday, this section sums up last week's news from peer transit agencies that matters to Barrie Transit.</div>
       ${headlineBox(content.headline)}
       ${body}
       ${upcomingTable(doc)}

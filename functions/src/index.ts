@@ -46,7 +46,7 @@ import {
   parseRidershipTrendProjection,
 } from '../../utils/ridership-trends/model';
 import { RIDERSHIP_TREND_BASELINE_HASH } from '../../utils/ridership-trends/types';
-import { buildDwellHistory } from '../../utils/performanceDwellHistory';
+import { buildDwellHistory, dayReportableDwellMinutes, dwellExcludedTrips } from '../../utils/performanceDwellHistory';
 import {
   DEFAULT_PERFORMANCE_LOAD_CAPACITY_CONFIG,
   normalizePerformanceLoadCapacityConfig,
@@ -706,8 +706,11 @@ function buildReportDwellMetrics(
     byOperator: isLatestDay ? dwell.byOperator : [],
     totalIncidents: dwell.totalIncidents,
     totalTrackedDwellMinutes: dwell.totalTrackedDwellMinutes,
-    totalReportableDwellMinutes: dwell.totalReportableDwellMinutes,
+    // Recomputed from incidents so days imported before the Route 900 exclusion drop it too.
+    totalReportableDwellMinutes: Math.round(dayReportableDwellMinutes(day) * 10) / 10,
     totalStopVisits: dwell.totalStopVisits,
+    excludedRouteTrips: dwellExcludedTrips(day),
+    excludedRouteRecords: dwell.excludedRouteRecords,
     totalServiceHours: dwell.totalServiceHours,
     incidentsPer1kVisits: dwell.incidentsPer1kVisits,
     incidentsPer100ServiceHours: dwell.incidentsPer100ServiceHours,

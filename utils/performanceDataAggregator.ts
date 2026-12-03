@@ -20,6 +20,7 @@ import { SNAPSHOT_VERSION } from './performanceSnapshotTypes';
 import { compareDateStrings } from './performanceDateUtils';
 import { mergeOTPBreakdowns } from './performanceOtpUtils';
 import { buildDailyCascadeMetrics } from './schedule/dwellCascadeComputer';
+import { isDwellExcludedRoute } from './performanceDwellHistory';
 import {
   DEFAULT_PERFORMANCE_LOAD_CAPACITY_CONFIG,
   normalizePerformanceLoadCapacityConfig,
@@ -910,7 +911,13 @@ function buildRidershipHeatmaps(
   });
 }
 
-function buildOperatorDwellMetrics(records: STREETSRecord[], date: string): OperatorDwellMetrics {
+function buildOperatorDwellMetrics(allRecords: STREETSRecord[], date: string): OperatorDwellMetrics {
+  // Route 900 (RVH Staff Shuttle) is not regular service, so it is left out of operator dwell.
+  const records = allRecords.filter(r => !isDwellExcludedRoute(r.routeId));
+  const excludedRouteRecords = allRecords.length - records.length;
+  const excludedRouteTrips = new Set(
+    allRecords.filter(r => isDwellExcludedRoute(r.routeId)).map(r => r.tripId),
+  ).size;
   const incidents: DwellIncident[] = [];
   const exposureByRouteOperator = new Map<string, { routeId: string; operatorId: string; eligibleTimepointVisits: number }>();
 
@@ -1162,6 +1169,8 @@ function buildOperatorDwellMetrics(records: STREETSRecord[], date: string): Oper
       ? Math.round(classifiedCount / eligibleTimepointVisits * 1000 * 100) / 100
       : undefined,
     exposureByRouteOperator: exposureRows,
+    excludedRouteTrips,
+    excludedRouteRecords,
   };
 }
 

@@ -575,6 +575,41 @@ describe('buildReportHtml dwell reporting', () => {
     expect(otpChart).not.toContain('background:#fca5a5');
   });
 
+  it('divides dwell by measured trips and notes on the dwell card that detours are left out', () => {
+    const date = '2026-11-25';
+    const latestDay = makeSummary({
+      date,
+      incidents: [makeIncident({ date, routeId: '2', routeName: 'Route 2', observedDepartureTime: '07:10:00', trackedDwellSeconds: 3600, severity: 'moderate' })],
+    });
+    const trips = latestDay.system.tripCount;
+    // 60 of 100 stop visits measured: the rate counts 60% of the trips.
+    latestDay.byOperatorDwell = { ...latestDay.byOperatorDwell!, totalStopVisits: 60 };
+    const html = buildReportHtml({ latestDay, trendDays: [latestDay], teamName: 'Barrie Transit' });
+    const card = between(html, 'Operator Dwell', 'min / 100 trips');
+
+    expect(card).toContain(`>${Math.round((60 / (trips * 0.6)) * 100)} <span`);
+    expect(html).toContain('Routes on detour and Route 900 (shuttle) not included (60% of stops measured)');
+    expect(html).not.toContain('&#9888; Only');
+  });
+
+  it('leaves Route 900 shuttle dwell and trips out of operator dwell', () => {
+    const date = '2026-11-30';
+    const latestDay = makeSummary({
+      date,
+      incidents: [
+        makeIncident({ date, routeId: '2', routeName: 'Route 2', observedDepartureTime: '07:10:00', trackedDwellSeconds: 3600, severity: 'moderate' }),
+        makeIncident({ date, routeId: '900', routeName: 'RVH Staff Shuttle', observedDepartureTime: '08:10:00', trackedDwellSeconds: 7200, severity: 'high' }),
+      ],
+    });
+    const trips = latestDay.system.tripCount;
+    latestDay.byOperatorDwell = { ...latestDay.byOperatorDwell!, excludedRouteTrips: 10 };
+    const html = buildReportHtml({ latestDay, trendDays: [latestDay], teamName: 'Barrie Transit' });
+    const card = between(html, 'Operator Dwell', 'min / 100 trips');
+
+    expect(card).toContain(`>${Math.round((60 / (trips - 10)) * 100)} <span`);
+    expect(html).toContain('Total: 1.0 hrs');
+  });
+
   it('adds a second row comparing the last 7 of the same weekday against their own average', () => {
     // Daily data Mar 2 – Apr 20 (Mondays): the row shows the 7 Mondays Mar 9 – Apr 20.
     const trendDays = Array.from({ length: 50 }, (_, index) => {
@@ -750,6 +785,22 @@ describe('buildReportHtml weekly operator dwell', () => {
     expect(section.match(/height:104px/g)).toHaveLength(3);
     expect(section).toContain('Week of Mar 9: 10 min per 100 trips');
     expect(html).not.toContain('min per 100 trips · worse');
+  });
+
+  it('notes in plain text how much of last week detours left out', () => {
+    const summary = weeklyDwell()!;
+    const lastWeek = { ...summary.lastWeek, coverageShare: 0.63 };
+    const html = buildReportHtml({
+      latestDay,
+      trendDays: [latestDay],
+      teamName: 'Barrie Transit',
+      weeklyDwell: { ...summary, lastWeek },
+      showWeeklyDwellSection: true,
+    });
+    const section = between(html, 'Weekly Operator Dwell', '<!-- ═══ 6. MISSED TRIPS');
+
+    expect(section).toContain('Routes on detour and Route 900 (shuttle) not included (63% of stops measured) last week.');
+    expect(section).not.toContain('background:#fffbeb');
   });
 
   it('keeps the weekly section off other days without adding a line to the dwell card', () => {

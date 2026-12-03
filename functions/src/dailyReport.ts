@@ -14,7 +14,7 @@ import {
 } from './featuredTrip';
 import { DwellIncident, PerformanceDataSummary } from './types';
 import { inferDayTripLoads } from '../../utils/performanceRouteLoad';
-import { buildDwellHistory, summarizeWeeklyDwell, WeeklyDwellSummary } from '../../utils/performanceDwellHistory';
+import { buildDwellHistory, isDwellExcludedRoute, summarizeWeeklyDwell, WeeklyDwellSummary } from '../../utils/performanceDwellHistory';
 import { hasValidApiKey } from './requestAuth';
 import { buildPeerDigestSection } from './peerDigestHtml';
 import { loadLatestPeerDigest, loadPeerDigestForReport } from './peerDigestStore';
@@ -26,7 +26,7 @@ const TEAM_NAME = 'Barrie Transit';
 const REPORT_TIME_ZONE = 'America/Toronto';
 
 function isReportableDwellIncident(incident: DwellIncident): boolean {
-  return incident.severity === 'moderate' || incident.severity === 'high';
+  return (incident.severity === 'moderate' || incident.severity === 'high') && !isDwellExcludedRoute(incident.routeId);
 }
 
 function parseServiceHour(time: string): number | null {
@@ -156,7 +156,13 @@ function weeklyDwellForReport(
   latestDate: string,
   forceSection = false,
 ): { weeklyDwell: WeeklyDwellSummary | null; showWeeklyDwellSection: boolean } {
-  const weeklyDwell = summarizeWeeklyDwell(summary.dwellHistory ?? buildDwellHistory(summary.dailySummaries), latestDate);
+  // Rebuild the days the snapshot still holds in full, so they carry the latest dwell fields
+  // (for example coverage) even when the stored history came from older code.
+  const recentDays = buildDwellHistory(summary.dailySummaries);
+  const recentDates = new Set(recentDays.map(day => day.date));
+  const history = [...(summary.dwellHistory ?? []).filter(day => !recentDates.has(day.date)), ...recentDays]
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const weeklyDwell = summarizeWeeklyDwell(history, latestDate);
   return {
     weeklyDwell,
     showWeeklyDwellSection: !!weeklyDwell && (forceSection || weeklyDwell.lastWeek.weekEnd === latestDate),

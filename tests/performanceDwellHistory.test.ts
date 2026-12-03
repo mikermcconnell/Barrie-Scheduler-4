@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   buildDwellHistory,
   buildDwellWeeks,
+  dwellCoverageShare,
+  dwellCoveredTrips,
+  dwellExcludedTrips,
   DwellHistoryDay,
   summarizeWeeklyDwell,
 } from '../utils/performanceDwellHistory';
@@ -59,9 +62,71 @@ describe('buildDwellHistory', () => {
     ]);
 
     expect(history).toEqual([
-      { date: '2026-03-09', dayType: 'weekday', reportableDwellMinutes: 12.3, tripCount: 200 },
-      { date: '2026-03-10', dayType: 'weekday', reportableDwellMinutes: 15, tripCount: 200 },
+      // No stop-visit counts in the fixture, so every trip counts as measured.
+      { date: '2026-03-09', dayType: 'weekday', reportableDwellMinutes: 12.3, tripCount: 200, coveredTripCount: 200 },
+      { date: '2026-03-10', dayType: 'weekday', reportableDwellMinutes: 15, tripCount: 200, coveredTripCount: 200 },
     ]);
+  });
+});
+
+describe('dwell coverage', () => {
+  const day = (totalStopVisits: number | undefined, dataQuality?: { totalRecords: number; inBetweenFiltered: number }) => ({
+    date: '2026-11-25',
+    dayType: 'weekday',
+    system: { tripCount: 500 },
+    byOperatorDwell: { totalReportableDwellMinutes: 300, totalStopVisits },
+    dataQuality,
+  });
+
+  it('measures the share of non-in-between stop visits the dwell check used', () => {
+    // 36,549 rows, 13,523 in-between, 14,380 measured (the rest flagged detour): 62.5%.
+    const detourDay = day(14380, { totalRecords: 36549, inBetweenFiltered: 13523 });
+    expect(dwellCoverageShare(detourDay)).toBeCloseTo(0.6245, 3);
+    expect(dwellCoveredTrips(detourDay)).toBeCloseTo(312.3, 1);
+  });
+
+  it('counts every trip when the counts are missing', () => {
+    expect(dwellCoverageShare(day(undefined, { totalRecords: 100, inBetweenFiltered: 10 }))).toBeNull();
+    expect(dwellCoverageShare(day(90))).toBeNull();
+    expect(dwellCoveredTrips(day(90))).toBe(500);
+  });
+
+  it('divides weekly dwell by measured trips and reports the week coverage', () => {
+    const history = week(0, 30).map(entry => ({ ...entry, coveredTripCount: 50 }));
+    const [result] = buildDwellWeeks(history, sundayOf(0));
+    expect(result).toMatchObject({ trips: 350, coverageShare: 0.5, minutesPer100Trips: 60 });
+  });
+});
+
+describe('Route 900 exclusion', () => {
+  const incidents = [
+    { routeId: '8A', severity: 'high', trackedDwellSeconds: 600 },
+    { routeId: '900', severity: 'high', trackedDwellSeconds: 1200 },
+  ];
+
+  it('leaves Route 900 dwell and trips out, using route rows on days imported before the exclusion', () => {
+    const [entry] = buildDwellHistory([{
+      date: '2026-11-30',
+      dayType: 'weekday',
+      system: { tripCount: 638 },
+      byRoute: [{ routeId: '8A', tripCount: 537 }, { routeId: '900', tripCount: 101 }],
+      byOperatorDwell: { incidents },
+    }]);
+    expect(entry).toMatchObject({ reportableDwellMinutes: 10, tripCount: 537, coveredTripCount: 537 });
+  });
+
+  it('uses the stored Route 900 counts from the import for trips and coverage', () => {
+    const day = {
+      date: '2026-12-01',
+      dayType: 'weekday',
+      system: { tripCount: 600 },
+      byOperatorDwell: { incidents, totalStopVisits: 400, excludedRouteTrips: 100, excludedRouteRecords: 200 },
+      dataQuality: { totalRecords: 1000, inBetweenFiltered: 0 },
+    };
+    expect(dwellExcludedTrips(day)).toBe(100);
+    // 400 measured of 800 regular-route rows: half of the 500 regular trips.
+    expect(dwellCoverageShare(day)).toBe(0.5);
+    expect(dwellCoveredTrips(day)).toBe(250);
   });
 });
 
@@ -72,7 +137,7 @@ describe('buildDwellWeeks', () => {
     const result = buildDwellWeeks(history, shift(FIRST_MONDAY, 23));
 
     expect(result.map(entry => entry.weekStart)).toEqual(['2026-03-09', '2026-03-23']);
-    expect(result[0]).toMatchObject({ weekEnd: '2026-03-15', days: 7, trips: 700, dwellHours: 3.5, minutesPer100Trips: 30 });
+    expect(result[0]).toMatchObject({ weekEnd: '2026-03-15', days: 7, trips: 700, coverageShare: 1, dwellHours: 3.5, minutesPer100Trips: 30 });
     expect(result[1]).toMatchObject({ days: 5, minutesPer100Trips: 20 });
   });
 });

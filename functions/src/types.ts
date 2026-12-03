@@ -153,6 +153,10 @@ export interface OperatorDwellMetrics {
   eligibleTimepointVisits?: number;
   incidentsPer1kEligibleVisits?: number;
   exposureByRouteOperator?: DwellExposureSummary[];
+  /** Trips on routes left out of operator dwell (Route 900 shuttle). */
+  excludedRouteTrips?: number;
+  /** Non-in-between stop rows on routes left out of operator dwell. */
+  excludedRouteRecords?: number;
 }
 
 export type CascadeThresholdStatus = 'returned-under' | 'stayed-under';

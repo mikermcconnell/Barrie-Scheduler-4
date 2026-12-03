@@ -4,7 +4,13 @@ import type { FeaturedTrip } from './featuredTrip';
 import { EMAIL_ICON_PNG } from './emailIconData';
 import { apcDiscrepancyPctForRoute, apcStatusForRoute } from './routeApc';
 import { buildGlance, type GlanceAction, type GlanceModel, type GlanceTone, type RouteHistoryDay } from './dailyGlance';
-import { median, type WeeklyDwellSummary } from '../../utils/performanceDwellHistory';
+import {
+  dwellCoverageShare,
+  isDwellExcludedRoute,
+  dwellCoveredTrips,
+  median,
+  type WeeklyDwellSummary,
+} from '../../utils/performanceDwellHistory';
 
 export interface ReportData {
   latestDay: DailySummary;
@@ -443,7 +449,7 @@ function buildStatusStrip(glance: GlanceModel): string {
  * "What Stood Out": one item per finding. A route that ran well below its usual shows once,
  * with its late-trip detail, then the other follow-ups (missed trips, dwell, APC, data feed), then ongoing items.
  */
-function buildGlanceFindings(glance: GlanceModel): string {
+function buildGlanceFindings(glance: GlanceModel, peerDigestCallout = ''): string {
   const item = (severity: GlanceAction['severity'], title: string, detail: string | null, link?: string) => `
       <div style="background:#ffffff;border:1px solid #eef2f7;border-left:4px solid ${GLANCE_SEVERITY_COLOR[severity]};border-radius:8px;padding:9px 12px;margin:0 0 8px;">
         <div style="font-size:13px;line-height:1.45;color:#082b63;">${title}</div>
@@ -480,7 +486,15 @@ function buildGlanceFindings(glance: GlanceModel): string {
 
   return `
     ${sectionHeader('What Stood Out')}
-    ${cardWrap(`${body}${ongoing}`)}`;
+    ${cardWrap(`${peerDigestCallout}${body}${ongoing}`)}`;
+}
+
+/** Tells readers the Peer Agency Watch section is in this email, at the bottom. */
+function buildPeerDigestCallout(): string {
+  return `
+      <div style="background:#eff6ff;border:1px solid #bfdbfe;border-left:4px solid #1F4E79;border-radius:8px;padding:9px 12px;margin:0 0 8px;">
+        <div style="font-size:13px;line-height:1.45;color:#082b63;"><span style="font-size:10px;background:#F2C14E;color:#163A5C;border-radius:3px;padding:1px 6px;font-weight:800;letter-spacing:0.5px;vertical-align:1px;">NEW</span> <b>Peer Agency Watch is in this email.</b> Last week's news from peer transit agencies is near the bottom, just below Top 10 Stops. <a href="#peer-agency-watch" style="color:#2563eb;font-weight:600;text-decoration:none;">Scroll down &darr;</a></div>
+      </div>`;
 }
 
 /** Today's dwell rate against the same day type's median; null when there is no dwell data. */
@@ -491,6 +505,7 @@ function dwellComparison(latestDay: DailySummary, trendDays: DailySummary[]): {
 } | null {
   if (!latestDay.byOperatorDwell || !(latestDay.system.tripCount > 0)) return null;
   const per100 = dwellMinutesPer100Trips(latestDay);
+  if (per100 === null) return null;
 
   // Compare per-100-trip rates, not raw hours, so busy and quiet days compare fairly.
   const priorSameDayTypeRates = trendDays
@@ -501,7 +516,8 @@ function dwellComparison(latestDay: DailySummary, trendDays: DailySummary[]): {
       && typeof day.byOperatorDwell?.totalTrackedDwellMinutes === 'number'
       && day.system.tripCount > 0
     )
-    .map(dwellMinutesPer100Trips);
+    .map(dwellMinutesPer100Trips)
+    .filter((rate): rate is number => rate !== null);
   const typicalPer100 = priorSameDayTypeRates.length >= DWELL_MEDIAN_MIN_DAYS
     ? median(priorSameDayTypeRates)
     : null;
@@ -530,6 +546,8 @@ function buildDwellKpiCard(latestDay: DailySummary, trendDays: DailySummary[]): 
     ? `usual ${Math.round(typicalPer100)} · <span style="color:${elevated ? '#d97706' : GLANCE_TONE_COLOR.neutral};font-weight:700;">${elevated ? 'high' : 'normal'}</span>`
     : undefined;
 
+  const coverageLine = `<div style="margin-top:4px;color:#9ca3af;">${dwellDetourNote(dwellCoverageShare(latestDay))}</div>`;
+
   return kpiCard(
     'Operator Dwell',
     `${minutesPer100} <span style="font-size:12px;font-weight:700;">min / 100 trips</span>`,
@@ -537,12 +555,24 @@ function buildDwellKpiCard(latestDay: DailySummary, trendDays: DailySummary[]): 
     accentColor,
     undefined,
     'dwell',
-    `Total: ${totalHours} hrs`,
+    `Total: ${totalHours} hrs${coverageLine}`,
   );
 }
 
-function dwellMinutesPer100Trips(day: DailySummary): number {
-  return (getDailyReportableDwellSeconds(day) / 60 / day.system.tripCount) * 100;
+/** Moderate and high dwell per 100 trips the dwell check measured; null when it measured none. */
+function dwellMinutesPer100Trips(day: DailySummary): number | null {
+  const coveredTrips = dwellCoveredTrips(day);
+  if (!(coveredTrips > 0)) return null;
+  return (getDailyReportableDwellSeconds(day) / 60 / coveredTrips) * 100;
+}
+
+const DWELL_SCOPE_NOTE = 'Routes on detour and Route 900 (shuttle) not included';
+
+/** Plain note on what operator dwell leaves out, with the share of stops measured. */
+function dwellDetourNote(share: number | null): string {
+  return share === null
+    ? DWELL_SCOPE_NOTE
+    : `${DWELL_SCOPE_NOTE} (${Math.round(share * 100)}% of stops measured)`;
 }
 
 function formatDwellHours(totalSeconds: number): string {
@@ -550,7 +580,7 @@ function formatDwellHours(totalSeconds: number): string {
 }
 
 function isReportableDwellIncident(incident: DwellIncident): boolean {
-  return incident.severity === 'moderate' || incident.severity === 'high';
+  return (incident.severity === 'moderate' || incident.severity === 'high') && !isDwellExcludedRoute(incident.routeId);
 }
 
 function getReportableDwellIncidents(day: DailySummary): DwellIncident[] {
@@ -812,7 +842,8 @@ function buildTrendCharts(trendDays: DailySummary[], latestDate: string): string
         <td style="width:34%;padding:0 11px;vertical-align:top;">${buildTrendBarChart('Riders', riderBars, scaled(chartMax(riderBars)), latestDate)}</td>
         <td style="width:33%;padding:0 0 0 11px;vertical-align:top;">${buildTrendBarChart(`Operator dwell${note('(min / 100 trips)')}`, dwellBars, scaled(chartMax(dwellBars)), latestDate)}</td>
       </tr>
-    </table>${legend}${buildSameWeekdayCharts(history, latestDate)}`;
+    </table>${legend}${buildSameWeekdayCharts(history, latestDate)}
+    <div style="margin-top:10px;font-size:10px;color:#64748b;">Operator dwell leaves out routes on detour and Route 900 (shuttle).</div>`;
 
   return `${sectionHeader(`Last ${days.length} Days`)}${cardWrap(content)}`;
 }
@@ -1021,10 +1052,11 @@ function buildWeeklyDwellSection(weekly: WeeklyDwellSummary | null | undefined):
         ${weeklyDwellTile('4-week trend', trend ? trend.label : '—', trendDetail, trend ? trend.color : '#6b7280', trend ? trend.accent : '#9ca3af')}
       </tr>
     </table>
+    <div style="font-size:12px;color:#6b7280;margin-top:8px;">${dwellDetourNote(lastWeek.coverageShare)} last week.</div>
     <div style="font-size:13px;font-weight:700;color:#374151;margin:14px 0 6px;">Dwell minutes per 100 trips, by week</div>
     ${buildWeeklyDwellChart(weekly)}
     ${buildWeeklyDwellRankStrip(weekly)}
-    <div style="font-size:11px;color:#9ca3af;margin-top:10px;">Moderate and high dwell only. Weeks with fewer than 5 days of data are left out.</div>`;
+    <div style="font-size:11px;color:#9ca3af;margin-top:10px;">Moderate and high dwell only. Per 100 trips counts only the trips the dwell check measured. Weeks with fewer than 5 days of data are left out.</div>`;
 
   return `${sectionHeader('Weekly Operator Dwell', 'Monday to Sunday weeks. Higher means more dwell.')}${cardWrap(content)}`;
 }
@@ -1511,6 +1543,11 @@ export function buildReportHtml(data: ReportData): string {
   const otpUsual = usualLine(glance, 'On-time');
   const ridersDetail = glance?.comparisons.find(row => row.label === 'Riders')?.detail;
   const tripsAlert = statusLabel === 'NEEDS ATTENTION';
+  // Conditional colour: green when every scheduled trip ran, red when any was missed.
+  const missedTrips = latestDay.missedTrips;
+  const allTripsOperated = !!missedTrips && missedTrips.totalScheduled > 0 && missedTrips.totalMissed === 0;
+  const tripsAccent = allTripsOperated ? '#16a34a' : tripsAlert ? '#dc2626' : '#6d28d9';
+  const peerDigestCallout = data.peerDigestHtml ? buildPeerDigestCallout() : '';
 
   return `<!DOCTYPE html>
 <html>
@@ -1562,13 +1599,13 @@ export function buildReportHtml(data: ReportData): string {
         <tr>
           ${kpiCard('On-time performance', pct(sys.otp.onTimePercent), otpUsual ?? otpEarlyLate, otpColor(sys.otp.onTimePercent), undefined, 'performance', otpUsual ? otpEarlyLate : undefined)}
           ${kpiCard('Total ridership', num(sys.totalRidership), usualLine(glance, 'Riders'), '#2563eb', undefined, 'ridership', ridersDetail ? escapeHtml(ridersDetail) : undefined)}
-          ${kpiCard('Trips operated', tripsOperatedValue, tripsOperatedSubtitle, tripsAlert ? '#dc2626' : '#6d28d9', tripsAlert ? '#dc2626' : undefined, 'trips')}
+          ${kpiCard('Trips operated', tripsOperatedValue, tripsOperatedSubtitle, tripsAccent, allTripsOperated || tripsAlert ? tripsAccent : undefined, 'trips')}
           ${buildDwellKpiCard(latestDay, trendDays)}
         </tr>
       </table>
 
       <!-- ═══ 2. WHAT STOOD OUT ═══ -->
-      ${glance ? buildGlanceFindings(glance) : `
+      ${glance ? buildGlanceFindings(glance, peerDigestCallout) : `${peerDigestCallout}
       <table width="100%" cellpadding="0" cellspacing="0">
         <tr>
           <td style="width:62%;padding:0 6px 0 0;vertical-align:top;">${buildExecutiveSummary(latestDay)}</td>
@@ -1576,11 +1613,11 @@ export function buildReportHtml(data: ReportData): string {
         </tr>
       </table>`}
 
-      <!-- ═══ 3. ROUTE SCORECARD ═══ -->
-      ${buildRouteScorecard(latestDay.byRoute, dwellByRoute, glance)}
-
-      <!-- ═══ 4. LAST 7 DAYS ═══ -->
+      <!-- ═══ 3. LAST 7 DAYS ═══ -->
       ${buildTrendCharts(trendDays, latestDay.date)}
+
+      <!-- ═══ 4. ROUTE SCORECARD ═══ -->
+      ${buildRouteScorecard(latestDay.byRoute, dwellByRoute, glance)}
 
       <!-- ═══ 5. WEEKLY OPERATOR DWELL (MONDAYS) ═══ -->
       ${showWeeklyDwellSection ? buildWeeklyDwellSection(weeklyDwell) : ''}
@@ -1591,11 +1628,11 @@ export function buildReportHtml(data: ReportData): string {
       <!-- ═══ 7. TOP 10 STOPS ═══ -->
       ${buildTopStops(latestDay.byStop)}
 
-      <!-- ═══ 8. TRIP OF THE DAY ═══ -->
-      ${buildFeaturedTripSection(featuredTrip)}
-
-      <!-- ═══ 9. PEER AGENCY WATCH (FIRST REPORT OF THE WEEK) ═══ -->
+      <!-- ═══ 8. PEER AGENCY WATCH (FIRST REPORT OF THE WEEK) ═══ -->
       ${data.peerDigestHtml ?? ''}
+
+      <!-- ═══ 9. TRIP OF THE DAY ═══ -->
+      ${buildFeaturedTripSection(featuredTrip)}
 
     </div>
 

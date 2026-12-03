@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, test } from 'vitest';
 import { researchPeerDigest } from '../functions/src/peerDigestResearch';
+import { officialQuietAgencies } from '../functions/src/peerDigestSources';
 
 type Params = { system?: string; tools?: unknown[]; messages: Array<{ role: string; content: unknown }>; output_config?: { format?: unknown } };
 const calls: Params[] = [];
@@ -107,5 +108,21 @@ describe('researchPeerDigest', () => {
     const result = await researchPeerDigest(input);
     expect(result.agencies.find(agency => agency.id === 'kingston')).toMatchObject({ ok: false });
     expect(result.content.items).toHaveLength(1);
+  });
+});
+
+describe('officialQuietAgencies', () => {
+  test('drops the editor labels and duplicates and keeps official names in list order', () => {
+    // The Nov 30, 2026 edition's list, as the editor wrote it.
+    const written = [
+      'Kingston Transit (check incomplete)', 'GOVA Transit (Greater Sudbury)', 'CUTA (check incomplete)',
+      'Metrolinx (GO Transit, Barrie line) (check incomplete)', 'Belleville Transit (not checked)',
+      'Durham Region Transit (routine notices only)', 'Kingston Transit', 'GOVA Transit',
+      'Canadian Urban Transit Association (CUTA)', 'Some Other Agency',
+    ];
+    expect(officialQuietAgencies(written)).toEqual([
+      'Kingston Transit', 'GOVA Transit', 'Belleville Transit', 'Metrolinx (GO Transit, Barrie line)',
+      'Durham Region Transit', 'Canadian Urban Transit Association (CUTA)',
+    ]);
   });
 });

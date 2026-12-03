@@ -24,7 +24,7 @@ import {
   emptyUsage,
   sanitizeDigestContent,
 } from './peerDigest';
-import { DEFAULT_BARRIE_CONTEXT, PEER_AGENCIES, PeerAgency } from './peerDigestSources';
+import { DEFAULT_BARRIE_CONTEXT, officialQuietAgencies, PEER_AGENCIES, PeerAgency } from './peerDigestSources';
 
 export const PEER_DIGEST_MODEL = 'claude-opus-5-5';
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
@@ -340,9 +340,7 @@ async function editDigest(
   }
 
   const { content, droppedItems } = sanitizeDigestContent(parsed, notes.flatMap(entry => entry.urls), input.coverage);
-  for (const name of quietNames) {
-    if (!content.quietAgencies.includes(name)) content.quietAgencies.push(name);
-  }
+  content.quietAgencies = officialQuietAgencies([...content.quietAgencies, ...quietNames]);
   log(`[peerDigest] editor: ${content.items.length} items, ${droppedItems} dropped, ~$${usage.estimatedCostUsd}`);
   return { content, agencies: runs, droppedItems, usage };
 }

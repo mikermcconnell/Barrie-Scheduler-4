@@ -12,16 +12,26 @@ const MIN_DAYS_PER_WEEK = 5;
 /** Earlier weeks needed before a percentile is shown. */
 const MIN_COMPARISON_WEEKS = 4;
 const TREND_WEEKS = 4;
+/** Routes left out of operator dwell: Route 900 is the RVH Staff Shuttle, not regular service. */
+export const DWELL_EXCLUDED_ROUTE_IDS: readonly string[] = ['900'];
+
+export function isDwellExcludedRoute(routeId: string | null | undefined): boolean {
+  return DWELL_EXCLUDED_ROUTE_IDS.includes(String(routeId ?? '').trim());
+}
 
 export interface DwellHistoryDay {
   date: string;
   dayType: string;
   /** Moderate and high dwell, minutes. */
   reportableDwellMinutes: number;
+  /** Trips in operator dwell scope (excluded routes left out). */
   tripCount: number;
+  /** Trips the dwell check measured (tripCount scaled by dwell coverage); absent in older snapshots. */
+  coveredTripCount?: number;
 }
 
 interface DwellSourceIncident {
+  routeId?: string;
   severity: string;
   trackedDwellSeconds: number;
 }
@@ -30,11 +40,54 @@ interface DwellSourceDay {
   date: string;
   dayType: string;
   system: { tripCount: number };
+  byRoute?: { routeId: string; tripCount: number }[];
   byOperatorDwell?: {
     incidents?: DwellSourceIncident[];
     totalReportableDwellMinutes?: number;
     totalTrackedDwellMinutes?: number;
+    /** Stop visits the dwell check used: not in-between, tripper or detour. */
+    totalStopVisits?: number;
+    /** Trips on excluded routes (Route 900); stored from the import, absent on older days. */
+    excludedRouteTrips?: number;
+    /** Non-in-between stop rows on excluded routes, left out of the coverage base. */
+    excludedRouteRecords?: number;
   };
+  dataQuality?: { totalRecords: number; inBetweenFiltered: number };
+}
+
+/**
+ * Share of stop visits (in-between stops aside) that the dwell check could measure, 0–1.
+ * STREETS detour and tripper rows are skipped by the dwell check, so long detours lower this.
+ * Null when the day lacks the counts.
+ */
+export function dwellCoverageShare(day: DwellSourceDay): number | null {
+  const visits = day.byOperatorDwell?.totalStopVisits;
+  const quality = day.dataQuality;
+  if (typeof visits !== 'number' || !quality) return null;
+  const eligible = quality.totalRecords - quality.inBetweenFiltered - (day.byOperatorDwell?.excludedRouteRecords ?? 0);
+  if (eligible <= 0) return null;
+  return Math.min(1, visits / eligible);
+}
+
+/** Trips on routes left out of operator dwell; falls back to route rows for days imported before the exclusion. */
+export function dwellExcludedTrips(day: DwellSourceDay): number {
+  const stored = day.byOperatorDwell?.excludedRouteTrips;
+  if (typeof stored === 'number') return stored;
+  return (day.byRoute ?? [])
+    .filter(route => isDwellExcludedRoute(route.routeId))
+    .reduce((sum, route) => sum + route.tripCount, 0);
+}
+
+/** Trips in operator dwell scope: all trips less excluded routes. */
+export function dwellScopeTrips(day: DwellSourceDay): number {
+  return Math.max(0, day.system.tripCount - dwellExcludedTrips(day));
+}
+
+/** Trips the dwell check measured: in-scope trips scaled by its coverage, or all in-scope trips when coverage is unknown. */
+export function dwellCoveredTrips(day: DwellSourceDay): number {
+  const share = dwellCoverageShare(day);
+  const trips = dwellScopeTrips(day);
+  return share === null ? trips : trips * share;
 }
 
 /** Moderate and high dwell for one day, falling back to stored totals when incidents were stripped. */
@@ -45,6 +98,7 @@ export function dayReportableDwellMinutes(day: DwellSourceDay): number {
   if (incidents.length > 0) {
     return incidents
       .filter(incident => incident.severity === 'moderate' || incident.severity === 'high')
+      .filter(incident => !isDwellExcludedRoute(incident.routeId))
       .reduce((sum, incident) => sum + incident.trackedDwellSeconds, 0) / 60;
   }
   return dwell.totalReportableDwellMinutes ?? dwell.totalTrackedDwellMinutes ?? 0;
@@ -57,7 +111,8 @@ export function buildDwellHistory(days: DwellSourceDay[]): DwellHistoryDay[] {
       date: day.date,
       dayType: day.dayType,
       reportableDwellMinutes: Math.round(dayReportableDwellMinutes(day) * 10) / 10,
-      tripCount: day.system.tripCount,
+      tripCount: dwellScopeTrips(day),
+      coveredTripCount: Math.round(dwellCoveredTrips(day) * 10) / 10,
     }))
     .sort((a, b) => a.date.localeCompare(b.date));
 }
@@ -69,7 +124,10 @@ export interface DwellWeek {
   weekEnd: string;
   days: number;
   dwellHours: number;
+  /** Trips the dwell check measured; the rate divides by this. */
   trips: number;
+  /** Share of all trips the dwell check measured, 0–1. */
+  coverageShare: number;
   /** Moderate and high dwell minutes per 100 trips. */
   minutesPer100Trips: number;
 }
@@ -99,13 +157,15 @@ export function buildDwellWeeks(history: DwellHistoryDay[], latestDate: string):
     .filter(week => week.weekEnd <= latestDate && week.days.length >= MIN_DAYS_PER_WEEK)
     .map(({ weekStart, weekEnd, days }) => {
       const minutes = days.reduce((sum, day) => sum + day.reportableDwellMinutes, 0);
-      const trips = days.reduce((sum, day) => sum + day.tripCount, 0);
+      const allTrips = days.reduce((sum, day) => sum + day.tripCount, 0);
+      const trips = days.reduce((sum, day) => sum + (day.coveredTripCount ?? day.tripCount), 0);
       return {
         weekStart,
         weekEnd,
         days: days.length,
         dwellHours: minutes / 60,
         trips,
+        coverageShare: allTrips > 0 ? trips / allTrips : 1,
         minutesPer100Trips: trips > 0 ? (minutes / trips) * 100 : 0,
       };
     })

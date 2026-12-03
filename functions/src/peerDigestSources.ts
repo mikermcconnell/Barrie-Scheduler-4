@@ -84,6 +84,29 @@ export const PEER_AGENCIES: PeerAgency[] = [
     news: [] },
 ];
 
+function agencyKey(text: string): string {
+  return text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+/** Keys an agency answers to: its name without brackets, and any acronym in brackets (CUTA, OPTA). */
+function agencyKeys(name: string): string[] {
+  const bare = agencyKey(name.replace(/\([^)]*\)/g, ' '));
+  const inBrackets = [...name.matchAll(/\(([^)]*)\)/g)].map(match => agencyKey(match[1]));
+  return [bare, ...inBrackets].filter(Boolean);
+}
+
+/**
+ * The "Nothing new" list as official agency names, in list order, once each. The editor writes
+ * this list as free text and adds its own labels ("(check incomplete)"); those are dropped, and
+ * names that match no researched agency are left out.
+ */
+export function officialQuietAgencies(names: string[], agencies: Pick<PeerAgency, 'name'>[] = PEER_AGENCIES): string[] {
+  const wanted = new Set(names.flatMap(agencyKeys));
+  return agencies
+    .filter(agency => agencyKeys(agency.name).some(key => wanted.has(key)))
+    .map(agency => agency.name);
+}
+
 /**
  * What the editor knows about Barrie when it judges relevance. Public facts only: this text is
  * sent to the Anthropic API. Override it per run with `barrieContext` in the settings document.
